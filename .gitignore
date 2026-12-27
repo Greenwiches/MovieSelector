@@ -1,0 +1,14 @@
+# 敏感配置与本地密钥
+.env
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 运行缓存与输出报表
+cache/
+output/
+
+# Office 临时锁文件
+~$*
