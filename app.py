@@ -10,10 +10,13 @@ from __future__ import annotations
 import argparse
 import io
 import logging
+import os
+import socket
 import threading
 import webbrowser
 from pathlib import Path
 from urllib.parse import quote
+from urllib.request import urlopen
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
@@ -145,6 +148,20 @@ def create_app(service: ImaxAppService | None = None) -> Flask:
     return flask_app
 
 
+def _is_port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.4)
+        return sock.connect_ex((host, port)) == 0
+
+
+def _is_imax_app_running(url: str) -> bool:
+    try:
+        with urlopen(f"{url}/api/bootstrap", timeout=1.5) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
     parser = argparse.ArgumentParser(description="广州 IMAX 选厅助手本地 Web 应用")
@@ -153,11 +170,23 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器")
     args = parser.parse_args()
 
+    no_browser = args.no_browser or os.environ.get("IMAX_NO_BROWSER") == "1"
     url = f"http://{args.host}:{args.port}"
-    print(f"\n广州 IMAX 选厅助手已启动：{url}")
-    print("按 Ctrl+C 停止服务。\n")
 
-    if not args.no_browser:
+    if _is_port_in_use(args.host, args.port):
+        if _is_imax_app_running(url):
+            print(f"\n广州 IMAX 选厅助手已在运行：{url}")
+            if not no_browser:
+                print("正在为您打开浏览器...")
+                webbrowser.open(url)
+            return
+        print(f"\n[错误] 端口 {args.port} 已被其他程序占用，请尝试: python app.py --port 5188")
+        raise SystemExit(1)
+
+    print(f"\n广州 IMAX 选厅助手已启动：{url}")
+    print("请保持此窗口开启；关闭窗口或按 Ctrl+C 可停止服务。\n")
+
+    if not no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
 
     flask_app = create_app()

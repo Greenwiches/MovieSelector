@@ -1,10 +1,20 @@
 @echo off
-chcp 65001 >nul
+setlocal
 cd /d "%~dp0"
-echo 正在启动广州 IMAX 选厅助手...
-python app.py
-if errorlevel 1 (
+set PYTHONUTF8=1
+set "PY_CMD="
+where python >nul 2>nul && set "PY_CMD=python"
+if not defined PY_CMD (where py >nul 2>nul && set "PY_CMD=py -3")
+if not defined PY_CMD (
+  echo [ERROR] Python not found in PATH. Please install Python 3.10+.
+  pause
+  exit /b 1
+)
+%PY_CMD% app.py %*
+set "ERR=%ERRORLEVEL%"
+if not "%ERR%"=="0" (
   echo.
-  echo 启动异常，请检查上方错误信息。
+  echo [ERROR] Server exited with code %ERR%.
   pause
 )
+exit /b %ERR%

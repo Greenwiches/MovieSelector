@@ -782,6 +782,15 @@
   }
 
   async function init() {
+    if (window.location.protocol === "file:") {
+      const box = $("cinemaList");
+      const tip = "检测到直接双击打开了 HTML 文件，请改为双击项目根目录的「启动广州IMAX选厅助手.bat」，然后访问 http://127.0.0.1:5178";
+      $("priceCacheText").textContent = tip;
+      if (box) {
+        box.innerHTML = `<div class="inspector-empty" style="color:#F59E0B;border:1px solid #F59E0B;border-radius:10px;padding:24px;">${esc(tip)}</div>`;
+      }
+      return;
+    }
     bindEvents();
     try {
       const boot = await apiJson("/api/bootstrap");
