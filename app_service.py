@@ -20,6 +20,7 @@ from cinema_specs import (
     DEFAULT_OVERRIDE_PATH,
     DEFAULT_SPECS_PATH,
     REFERENCE_MAX_SCREEN,
+    compute_screen_envelope,
     load_cinema_specs,
     save_user_spec_override,
 )
@@ -227,9 +228,9 @@ class ImaxAppService:
     ) -> None:
         self.shp_path = Path(shp_path)
         self.env_path = Path(env_path)
-        self.price_cache_path = Path(price_cache_path)
-        self.transit_cache_path = Path(transit_cache_path)
-        self.origin_cache_path = Path(origin_cache_path)
+        self.price_cache_path = Path(os.environ.get("IMAX_PRICE_CACHE_PATH") or price_cache_path)
+        self.transit_cache_path = Path(os.environ.get("IMAX_TRANSIT_CACHE_PATH") or transit_cache_path)
+        self.origin_cache_path = Path(os.environ.get("IMAX_ORIGIN_CACHE_PATH") or origin_cache_path)
         self.specs_path = Path(specs_path)
         self.override_path = Path(override_path)
 
@@ -435,6 +436,8 @@ class ImaxAppService:
         shp_cinemas = self._get_shp_cinemas(cfg["COORD_SOURCE"])
         dest_coords = [(c["gcj_lon"], c["gcj_lat"]) for c in shp_cinemas]
         transit_stats = router.get_cache_stats(origin_lonlat, dest_coords)
+        specs_map = load_cinema_specs(self.specs_path, self.override_path)
+        envelope = compute_screen_envelope(specs_map)
         cached_movies = self.list_cached_movies()
         default_selection = cached_movies[0] if cached_movies else None
 
@@ -446,7 +449,7 @@ class ImaxAppService:
                 "label": origin_label,
                 "resolved": origin_resolved,
             },
-            "reference_screen": REFERENCE_MAX_SCREEN,
+            "reference_screen": envelope,
             "transit_cache_stats": transit_stats,
             "cached_movies": cached_movies,
             "default_selection": default_selection,
@@ -459,6 +462,35 @@ class ImaxAppService:
         origin_lonlat, origin_label, origin_resolved = router.resolve_origin_cached_only(cfg["DEFAULT_ORIGIN"])
         shp_cinemas = self._get_shp_cinemas(cfg["COORD_SOURCE"])
         specs_map = load_cinema_specs(self.specs_path, self.override_path)
+        envelope = compute_screen_envelope(specs_map)
+        max_area_ref = float(envelope["max_area_m2"] or REFERENCE_MAX_SCREEN["area_m2"])
+
+        # 计算所有有效影院的标准竞争排名（按面积降序，面积相同时并列名次）
+        area_entries: list[tuple[str, float]] = []
+        for shp_c in shp_cinemas:
+            nm = shp_c["shp_name"]
+            sp = specs_map.get(nm) or {}
+            w_m = sp.get("width_m")
+            h_m = sp.get("height_m")
+            a_m2 = sp.get("area_m2")
+            if a_m2 is None and w_m is not None and h_m is not None:
+                a_m2 = round(float(w_m) * float(h_m), 2)
+            if a_m2 is not None:
+                area_entries.append((nm, round(float(a_m2), 2)))
+
+        area_entries.sort(key=lambda pair: -pair[1])
+        area_counts: dict[float, int] = {}
+        for _, a_val in area_entries:
+            area_counts[a_val] = area_counts.get(a_val, 0) + 1
+        rank_map: dict[str, tuple[int, bool]] = {}
+        prev_area: Optional[float] = None
+        curr_rank = 0
+        for pos, (nm, a_val) in enumerate(area_entries, start=1):
+            if prev_area is None or a_val < prev_area:
+                curr_rank = pos
+                prev_area = a_val
+            rank_map[nm] = (curr_rank, area_counts[a_val] > 1)
+        ranked_total = len(area_entries)
 
         cached_entry: Optional[dict[str, Any]] = None
         if movie_id not in (None, "") and date:
@@ -496,12 +528,20 @@ class ImaxAppService:
 
             width_m = spec.get("width_m")
             height_m = spec.get("height_m")
-            area_m2 = spec.get("area_m2")
+            rect_area_m2 = (
+                round(float(width_m) * float(height_m), 2)
+                if width_m is not None and height_m is not None
+                else None
+            )
+            area_m2 = spec.get("area_m2") if spec.get("area_m2") is not None else rect_area_m2
             area_pct = (
-                round(float(area_m2) / REFERENCE_MAX_SCREEN["area_m2"] * 100.0, 1)
+                round(float(area_m2) / max_area_ref * 100.0, 1)
                 if area_m2 is not None
                 else None
             )
+            rank_info = rank_map.get(name)
+            size_rank = rank_info[0] if rank_info else None
+            size_rank_tied = rank_info[1] if rank_info else False
 
             # 显示等级标签：若猫眼已明确标激光而静态库仍为氙灯，则提示升级
             tier = spec.get("tier", "XENON")
@@ -524,6 +564,10 @@ class ImaxAppService:
                 "width_m": width_m,
                 "height_m": height_m,
                 "area_m2": area_m2,
+                "rect_area_m2": rect_area_m2,
+                "size_rank": size_rank,
+                "size_ranked_total": ranked_total,
+                "size_rank_tied": size_rank_tied,
                 "area_pct_of_max": area_pct,
                 "aspect_ratio": spec.get("aspect_ratio") or "",
                 "tier": tier,
@@ -590,7 +634,7 @@ class ImaxAppService:
                 "label": origin_label,
                 "resolved": origin_resolved,
             },
-            "reference_screen": REFERENCE_MAX_SCREEN,
+            "reference_screen": envelope,
             "transit_cache_stats": transit_stats,
             "districts": sorted(districts),
             "summary": {
@@ -815,12 +859,18 @@ class ImaxAppService:
         summary_rows = []
         detail_rows = []
         for c in board["cinemas"]:
+            rank_label = (
+                f"#{c['size_rank']}{'(并列)' if c.get('size_rank_tied') else ''} / {c.get('size_ranked_total', 31)}"
+                if c.get("size_rank") is not None
+                else "待核实"
+            )
             summary_rows.append(
                 {
                     "影院名称(SHP)": c["shp_name"],
                     "行政区": c["district"],
                     "IMAX等级": c["tier_label"],
                     "声道": c["sound"],
+                    "银幕尺寸排名": rank_label,
                     "银幕宽(m)": c["width_m"],
                     "银幕高(m)": c["height_m"],
                     "银幕面积(m²)": c["area_m2"],
@@ -856,6 +906,7 @@ class ImaxAppService:
                     {
                         "影院": c["shp_name"],
                         "IMAX等级": c["tier_label"],
+                        "银幕尺寸排名": rank_label,
                         "银幕尺寸": f"{c['width_m']}×{c['height_m']}m" if c["width_m"] and c["height_m"] else "待核实",
                         "放映日期": sh["show_date"],
                         "开场时间": sh["show_time"],

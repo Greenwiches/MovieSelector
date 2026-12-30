@@ -136,3 +136,54 @@ def save_user_spec_override(
     ov_path.parent.mkdir(parents=True, exist_ok=True)
     ov_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
     return record
+
+
+def compute_screen_envelope(specs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """计算全部有效银幕的统一物理米制外包框与极值统计（杜绝高度或宽度被截断）。"""
+    max_w = REFERENCE_MAX_SCREEN["width_m"]
+    max_h = REFERENCE_MAX_SCREEN["height_m"]
+    max_area: Optional[float] = None
+    max_area_name = REFERENCE_MAX_SCREEN["name"]
+    min_area: Optional[float] = None
+    min_area_name = ""
+    ranked_total = 0
+
+    valid_w: list[float] = []
+    valid_h: list[float] = []
+    for name, item in specs.items():
+        w = item.get("width_m")
+        h = item.get("height_m")
+        a = item.get("area_m2")
+        if a is None and w is not None and h is not None:
+            a = round(float(w) * float(h), 2)
+        if w is not None and h is not None:
+            valid_w.append(float(w))
+            valid_h.append(float(h))
+        if a is not None:
+            ranked_total += 1
+            af = float(a)
+            if max_area is None or af > max_area:
+                max_area = af
+                max_area_name = name
+            if min_area is None or af < min_area:
+                min_area = af
+                min_area_name = name
+
+    if valid_w:
+        max_w = round(max(valid_w), 2)
+    if valid_h:
+        max_h = round(max(valid_h), 2)
+
+    return {
+        "width_m": REFERENCE_MAX_SCREEN["width_m"],
+        "height_m": REFERENCE_MAX_SCREEN["height_m"],
+        "area_m2": round(max_area, 2) if max_area is not None else REFERENCE_MAX_SCREEN["area_m2"],
+        "name": max_area_name,
+        "envelope_width_m": max_w,
+        "envelope_height_m": max_h,
+        "max_area_m2": round(max_area, 2) if max_area is not None else REFERENCE_MAX_SCREEN["area_m2"],
+        "max_area_name": max_area_name,
+        "min_area_m2": round(min_area, 2) if min_area is not None else None,
+        "min_area_name": min_area_name,
+        "ranked_total": ranked_total,
+    }

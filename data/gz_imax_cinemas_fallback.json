@@ -1,0 +1,322 @@
+[
+  {
+    "row_index": 0,
+    "shp_name": "广州美亚影城(云门店)",
+    "imax_system": "IMAX Commercial Laser12声道音响系统",
+    "sca": 7.7,
+    "field3_lon": 113.2891567,
+    "field4_lat": 23.23549074,
+    "geom_lon": 113.28621982549755,
+    "geom_lat": 23.23918321813666
+  },
+  {
+    "row_index": 1,
+    "shp_name": "广州飞扬影城(IMAX激光乐峰店)",
+    "imax_system": "IMAX Commercial Laser12声道音响系统",
+    "sca": 6.0,
+    "field3_lon": 113.2593523,
+    "field4_lat": 23.08932444,
+    "geom_lon": 113.25399635333466,
+    "geom_lat": 23.090994181464698
+  },
+  {
+    "row_index": 2,
+    "shp_name": "广州金逸影城(海珠城激光IMAX店)",
+    "imax_system": "IMAX Commercial Laser12声道音响系统",
+    "sca": 7.0,
+    "field3_lon": 113.2741408,
+    "field4_lat": 23.09549346,
+    "geom_lon": 113.26899471155144,
+    "geom_lat": 23.098093877035264
+  },
+  {
+    "row_index": 3,
+    "shp_name": "广州寰映影城(天河环贸店)",
+    "imax_system": "IMAX Laser XT",
+    "sca": 6.2,
+    "field3_lon": 113.3378118,
+    "field4_lat": 23.16903901,
+    "geom_lon": 113.3195290083198,
+    "geom_lat": 23.14503301213092
+  },
+  {
+    "row_index": 4,
+    "shp_name": "广州寰映影城(金茂广场店)",
+    "imax_system": "IMAX Laser XT",
+    "sca": 6.4,
+    "field3_lon": 113.3220497,
+    "field4_lat": 23.17020963,
+    "geom_lon": 113.31349569659481,
+    "geom_lat": 23.173602718017474
+  },
+  {
+    "row_index": 5,
+    "shp_name": "广州CGV影城(永旺店)",
+    "imax_system": "IMAX Laser XT",
+    "sca": 8.1,
+    "field3_lon": 113.3878548,
+    "field4_lat": 22.93658684,
+    "geom_lon": 113.38262979394997,
+    "geom_lat": 22.939621953808675
+  },
+  {
+    "row_index": 6,
+    "shp_name": "广州金逸影城(从化远达汇聚IMAX店)",
+    "imax_system": "IMAX Laser XT",
+    "sca": 18.0,
+    "field3_lon": 113.5937079,
+    "field4_lat": 23.52933944,
+    "geom_lon": 113.59370790000003,
+    "geom_lat": 23.529339440000058
+  },
+  {
+    "row_index": 7,
+    "shp_name": "广州横店电影城(荔湾健康港店)",
+    "imax_system": "IMAX Laser XT",
+    "sca": 6.4,
+    "field3_lon": 113.3477819,
+    "field4_lat": 23.17046817,
+    "geom_lon": 113.25369256003664,
+    "geom_lat": 23.061733747530543
+  },
+  {
+    "row_index": 8,
+    "shp_name": "广州金逸影城(百信西区IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 7.1,
+    "field3_lon": 113.2623703,
+    "field4_lat": 23.19426631,
+    "geom_lon": 113.26237030000004,
+    "geom_lat": 23.194266310000103
+  },
+  {
+    "row_index": 9,
+    "shp_name": "广州金逸·永汉影城(荔胜广百广场IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 7.7,
+    "field3_lon": 113.2334879,
+    "field4_lat": 23.07826822,
+    "geom_lon": 113.23348790000011,
+    "geom_lat": 23.07826822000004
+  },
+  {
+    "row_index": 10,
+    "shp_name": "广州万达影城(天河智慧城广百广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 7.6,
+    "field3_lon": 113.40443,
+    "field4_lat": 23.166726,
+    "geom_lon": 113.40443000000005,
+    "geom_lat": 23.166726000000097
+  },
+  {
+    "row_index": 11,
+    "shp_name": "广州万达影城(花都融創茂店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 13.7,
+    "field3_lon": 113.231383,
+    "field4_lat": 23.424644,
+    "geom_lon": 113.23138300000005,
+    "geom_lat": 23.424644000000058
+  },
+  {
+    "row_index": 12,
+    "shp_name": "广州中影南方影城(IMAX科韵路店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.9,
+    "field3_lon": 113.377129,
+    "field4_lat": 23.120305,
+    "geom_lon": 113.37712899999997,
+    "geom_lat": 23.120305000000087
+  },
+  {
+    "row_index": 13,
+    "shp_name": "广州万达影城(南岗万达广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 9.6,
+    "field3_lon": 113.550743,
+    "field4_lat": 23.098861,
+    "geom_lon": 113.55074300000012,
+    "geom_lat": 23.098861
+  },
+  {
+    "row_index": 14,
+    "shp_name": "广州金逸影城(光美三溪IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.7,
+    "field3_lon": 113.41935,
+    "field4_lat": 23.103339,
+    "geom_lon": 113.41935000000012,
+    "geom_lat": 23.10333899999995
+  },
+  {
+    "row_index": 15,
+    "shp_name": "广州CGV影城(悦汇城店]",
+    "imax_system": "IMAX氙灯",
+    "sca": 7.0,
+    "field3_lon": 113.243338,
+    "field4_lat": 23.149075,
+    "geom_lon": 113.24333800000011,
+    "geom_lat": 23.149074999999982
+  },
+  {
+    "row_index": 16,
+    "shp_name": "广州金逸影城(三溪美林天地IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.5,
+    "field3_lon": 113.413292,
+    "field4_lat": 23.106775,
+    "geom_lon": 113.41329199999996,
+    "geom_lat": 23.106775000000027
+  },
+  {
+    "row_index": 17,
+    "shp_name": "广州万达影城(白云万达广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.9,
+    "field3_lon": 113.266768,
+    "field4_lat": 23.17256,
+    "geom_lon": 113.26676799999996,
+    "geom_lat": 23.172560000000033
+  },
+  {
+    "row_index": 18,
+    "shp_name": "广州博纳UAIMAX花城汇电影城原广州UA花城汇影城",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.0,
+    "field3_lon": 113.324852,
+    "field4_lat": 23.124901,
+    "geom_lon": 113.32485199999996,
+    "geom_lat": 23.124901000000023
+  },
+  {
+    "row_index": 19,
+    "shp_name": "广州万达影城(增城万达广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 15.6,
+    "field3_lon": 113.815277,
+    "field4_lat": 23.276179,
+    "geom_lon": 113.81527700000004,
+    "geom_lat": 23.27617900000007
+  },
+  {
+    "row_index": 20,
+    "shp_name": "广州万达影城(番禺万达广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 8.0,
+    "field3_lon": 113.349983,
+    "field4_lat": 23.006949,
+    "geom_lon": 113.34998300000007,
+    "geom_lat": 23.006949000000134
+  },
+  {
+    "row_index": 21,
+    "shp_name": "广州万达影城(南沙万达广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 12.3,
+    "field3_lon": 113.531419,
+    "field4_lat": 22.794093,
+    "geom_lon": 113.53141900000003,
+    "geom_lat": 22.794093000000032
+  },
+  {
+    "row_index": 22,
+    "shp_name": "广州飞扬影城(正佳IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.0,
+    "field3_lon": 113.32712,
+    "field4_lat": 23.132975,
+    "geom_lon": 113.32712000000004,
+    "geom_lat": 23.132974999999988
+  },
+  {
+    "row_index": 23,
+    "shp_name": "广州百丽言影城(IMAX猎德igc店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.2,
+    "field3_lon": 113.331771,
+    "field4_lat": 23.116324,
+    "geom_lon": 113.33177100000012,
+    "geom_lat": 23.11632400000002
+  },
+  {
+    "row_index": 24,
+    "shp_name": "广州金逸影城(太阳城IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.5,
+    "field3_lon": 113.326249,
+    "field4_lat": 23.187886,
+    "geom_lon": 113.32624900000008,
+    "geom_lat": 23.187886000000105
+  },
+  {
+    "row_index": 25,
+    "shp_name": "广州金逸影城(光美沙湾IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 8.5,
+    "field3_lon": 113.346248,
+    "field4_lat": 22.919761,
+    "geom_lon": 113.34624800000029,
+    "geom_lat": 22.919761000000108
+  },
+  {
+    "row_index": 26,
+    "shp_name": "广州万达影城(万胜围店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 6.7,
+    "field3_lon": 113.382445,
+    "field4_lat": 23.097072,
+    "geom_lon": 113.38244499999996,
+    "geom_lat": 23.09707200000014
+  },
+  {
+    "row_index": 27,
+    "shp_name": "广州卢米埃影城(合生店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 7.0,
+    "field3_lon": 113.3125853,
+    "field4_lat": 23.08461831,
+    "geom_lon": 113.31258530000002,
+    "geom_lat": 23.084618309999996
+  },
+  {
+    "row_index": 28,
+    "shp_name": "广州金逸影城(光美大石IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 7.8,
+    "field3_lon": 113.3159777,
+    "field4_lat": 23.02399846,
+    "geom_lon": 113.31597770000019,
+    "geom_lat": 23.02399846000003
+  },
+  {
+    "row_index": 29,
+    "shp_name": "广州万达影城(亚运城广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 9.6,
+    "field3_lon": 113.4759042,
+    "field4_lat": 22.94121802,
+    "geom_lon": 113.47590420000017,
+    "geom_lat": 22.941218020000008
+  },
+  {
+    "row_index": 30,
+    "shp_name": "广州飞扬影城(北京路IMAX店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 7.0,
+    "field3_lon": 113.2656171,
+    "field4_lat": 23.12561107,
+    "geom_lon": 113.26561709999999,
+    "geom_lat": 23.12561106999999
+  },
+  {
+    "row_index": 31,
+    "shp_name": "广州万达影城(新塘万达广场店)",
+    "imax_system": "IMAX氙灯",
+    "sca": 11.1,
+    "field3_lon": 113.6172863,
+    "field4_lat": 23.15316172,
+    "geom_lon": 113.61728630000016,
+    "geom_lat": 23.153161720000128
+  }
+]

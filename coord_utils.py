@@ -13,8 +13,11 @@ import math
 from pathlib import Path
 from typing import Any
 
-# 默认 Shapefile 路径
+# 默认 Shapefile 路径与内置只读兜底 JSON 路径
 DEFAULT_SHP_PATH = Path(r"G:\2.Data\1.Base_Data\POI\广州市IMAX影院经纬度.shp")
+DEFAULT_FALLBACK_JSON_PATH = (
+    Path(__file__).resolve().parent / "data" / "gz_imax_cinemas_fallback.json"
+)
 
 # WGS84 椭球常数（火星坐标系标准参数）
 _PI = math.pi
@@ -165,58 +168,66 @@ def _resolve_record_coords(
 def load_imax_cinemas_from_shp(
     shp_path: str | Path = DEFAULT_SHP_PATH,
     coord_mode: str = "auto",
+    fallback_json_path: str | Path = DEFAULT_FALLBACK_JSON_PATH,
 ) -> list[dict[str, Any]]:
-    """只读加载广州 IMAX 影院 Shapefile，并对混杂坐标系执行自动纠偏。
+    """只读加载广州 IMAX 影院 Shapefile（缺失时自动回退内置 JSON），并执行混杂坐标系纠偏。
 
-    优先使用 geopandas；若不可用或只读打开失败则回退 pyshp (shapefile)。
+    优先使用 geopandas；若不可用或只读打开失败则回退 pyshp (shapefile)；
+    若 Shapefile 路径不存在（例如脱机移动项目后），自动回退 `data/gz_imax_cinemas_fallback.json`。
     """
+    import json
+
     path = Path(shp_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Shapefile 不存在: {path}")
-
+    fb_path = Path(fallback_json_path)
     raw_rows: list[dict[str, Any]] = []
-    try:
-        import geopandas as gpd
 
-        gdf = gpd.read_file(str(path))
-        for idx, row in gdf.iterrows():
-            geom = row.geometry
-            if geom is None or geom.is_empty:
-                continue
-            raw_rows.append(
-                {
-                    "row_index": int(idx),
-                    "shp_name": _clean_text(row.get("影院全") or row.get("影院")),
-                    "imax_system": _clean_text(row.get("IMAX制式")),
-                    "sca": _safe_float(row.get("sca")),
-                    "field3_lon": _safe_float(row.get("Field3")),
-                    "field4_lat": _safe_float(row.get("Field4")),
-                    "geom_lon": float(geom.x),
-                    "geom_lat": float(geom.y),
-                }
-            )
-    except Exception:
-        import shapefile
+    if path.exists():
+        try:
+            import geopandas as gpd
 
-        with shapefile.Reader(str(path), encoding="utf-8") as sf:
-            field_names = [f[0] for f in sf.fields[1:]]
-            for idx, sr in enumerate(sf.iterShapeRecords()):
-                if not sr.shape.points:
+            gdf = gpd.read_file(str(path))
+            for idx, row in gdf.iterrows():
+                geom = row.geometry
+                if geom is None or geom.is_empty:
                     continue
-                rec = dict(zip(field_names, sr.record))
-                geom_lon, geom_lat = sr.shape.points[0][:2]
                 raw_rows.append(
                     {
-                        "row_index": idx,
-                        "shp_name": _clean_text(rec.get("影院全") or rec.get("影院")),
-                        "imax_system": _clean_text(rec.get("IMAX制式")),
-                        "sca": _safe_float(rec.get("sca")),
-                        "field3_lon": _safe_float(rec.get("Field3")),
-                        "field4_lat": _safe_float(rec.get("Field4")),
-                        "geom_lon": float(geom_lon),
-                        "geom_lat": float(geom_lat),
+                        "row_index": int(idx),
+                        "shp_name": _clean_text(row.get("影院全") or row.get("影院")),
+                        "imax_system": _clean_text(row.get("IMAX制式")),
+                        "sca": _safe_float(row.get("sca")),
+                        "field3_lon": _safe_float(row.get("Field3")),
+                        "field4_lat": _safe_float(row.get("Field4")),
+                        "geom_lon": float(geom.x),
+                        "geom_lat": float(geom.y),
                     }
                 )
+        except Exception:
+            import shapefile
+
+            with shapefile.Reader(str(path), encoding="utf-8") as sf:
+                field_names = [f[0] for f in sf.fields[1:]]
+                for idx, sr in enumerate(sf.iterShapeRecords()):
+                    if not sr.shape.points:
+                        continue
+                    rec = dict(zip(field_names, sr.record))
+                    geom_lon, geom_lat = sr.shape.points[0][:2]
+                    raw_rows.append(
+                        {
+                            "row_index": idx,
+                            "shp_name": _clean_text(rec.get("影院全") or rec.get("影院")),
+                            "imax_system": _clean_text(rec.get("IMAX制式")),
+                            "sca": _safe_float(rec.get("sca")),
+                            "field3_lon": _safe_float(rec.get("Field3")),
+                            "field4_lat": _safe_float(rec.get("Field4")),
+                            "geom_lon": float(geom_lon),
+                            "geom_lat": float(geom_lat),
+                        }
+                    )
+    elif fb_path.exists():
+        raw_rows = json.loads(fb_path.read_text(encoding="utf-8"))
+    else:
+        raise FileNotFoundError(f"Shapefile 与兜底 JSON 均不存在: {path} | {fb_path}")
 
     cinemas: list[dict[str, Any]] = []
     for item in raw_rows:

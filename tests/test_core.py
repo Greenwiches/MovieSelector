@@ -16,7 +16,7 @@ sys.path.insert(0, str(PROJECT_DIR))
 
 from app import create_app
 from app_service import ImaxAppService
-from cinema_specs import load_cinema_specs, save_user_spec_override
+from cinema_specs import compute_screen_envelope, load_cinema_specs, save_user_spec_override
 from coord_utils import (
     DEFAULT_SHP_PATH,
     bd09_to_gcj02,
@@ -108,6 +108,25 @@ class TestCinemaSpecs(unittest.TestCase):
             self.assertEqual(target["area_m2"], 210.0)
             self.assertEqual(target["aspect_ratio"], "1.90:1")
             self.assertEqual(target["tier"], "LASER_XT")
+
+    def test_envelope_and_fallback_json(self) -> None:
+        specs = load_cinema_specs()
+        env = compute_screen_envelope(specs)
+        self.assertEqual(env["envelope_width_m"], 23.55)
+        self.assertEqual(env["envelope_height_m"], 12.50)
+        self.assertEqual(env["ranked_total"], 31)
+        self.assertEqual(env["max_area_m2"], 289.90)
+        self.assertEqual(env["min_area_m2"], 107.08)
+
+        # 模拟 Shapefile 不存在时自动回退内置 JSON 且纠偏一致
+        direct = load_imax_cinemas_from_shp(DEFAULT_SHP_PATH, coord_mode="auto")
+        fb = load_imax_cinemas_from_shp(r"Z:\nonexistent\missing.shp", coord_mode="auto")
+        self.assertEqual(len(fb), 32)
+        for a, b in zip(direct, fb):
+            self.assertEqual(a["shp_name"], b["shp_name"])
+            self.assertEqual(a["coord_note"], b["coord_note"])
+            self.assertAlmostEqual(a["gcj_lon"], b["gcj_lon"], places=6)
+            self.assertAlmostEqual(a["gcj_lat"], b["gcj_lat"], places=6)
 
 
 class TestTransitRouter(unittest.TestCase):
@@ -288,6 +307,18 @@ class TestFlaskApp(unittest.TestCase):
             self.assertEqual(r_board.status_code, 200)
             board = r_board.get_json()
             self.assertEqual(len(board["cinemas"]), 32)
+            self.assertEqual(board["reference_screen"]["envelope_height_m"], 12.50)
+
+            by_name = {c["shp_name"]: c for c in board["cinemas"]}
+            self.assertEqual(by_name["广州美亚影城(云门店)"]["size_rank"], 1)
+            self.assertEqual(by_name["广州万达影城(万胜围店)"]["size_rank"], 2)
+            self.assertEqual(by_name["广州金逸影城(太阳城IMAX店)"]["size_rank"], 31)
+            self.assertIsNone(by_name["广州万达影城(亚运城广场店)"]["size_rank"])
+            # 三家 230.82 m² 应并列第 10 名
+            for tied_nm in ("广州金逸影城(从化远达汇聚IMAX店)", "广州横店电影城(荔湾健康港店)", "广州万达影城(番禺万达广场店)"):
+                self.assertEqual(by_name[tied_nm]["size_rank"], 10)
+                self.assertTrue(by_name[tied_nm]["size_rank_tied"])
+            self.assertEqual(by_name["广州金逸影城(百信西区IMAX店)"]["size_rank"], 13)
 
             r_spec = client.post(
                 "/api/specs",
@@ -304,7 +335,11 @@ class TestFlaskApp(unittest.TestCase):
 
             r_csv = client.get("/api/export?format=csv")
             self.assertEqual(r_csv.status_code, 200)
-            self.assertIn("影院名称(SHP)", r_csv.data.decode("utf-8-sig"))
+            csv_txt = r_csv.data.decode("utf-8-sig")
+            self.assertIn("影院名称(SHP)", csv_txt)
+            self.assertIn("银幕尺寸排名", csv_txt)
+            # 前面 POST /api/specs 已为亚运城补充尺寸，因此动态有效总数变为 32
+            self.assertIn("#10(并列) / 32", csv_txt)
 
 
 if __name__ == "__main__":

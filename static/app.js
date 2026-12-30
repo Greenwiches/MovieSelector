@@ -4,7 +4,16 @@
   const state = {
     config: null,
     originInfo: null,
-    refScreen: { width_m: 23.55, height_m: 12.31, area_m2: 289.9, name: "美亚影城(云门店)" },
+    refScreen: {
+      width_m: 23.55,
+      height_m: 12.31,
+      area_m2: 289.9,
+      name: "美亚影城(云门店)",
+      envelope_width_m: 23.55,
+      envelope_height_m: 12.5,
+      min_area_m2: 107.08,
+      ranked_total: 31,
+    },
     movies: [],
     cachedMovies: [],
     board: null,
@@ -53,38 +62,104 @@
     return "#94A3B8";
   }
 
-  /** 绘制等比例银幕对比 SVG（参考基准 23.55×12.31m 虚线框 + 当前银幕高亮填充） */
-  function buildScreenSvg(c, svgW, svgH, showLabels = false) {
-    const refW = state.refScreen.width_m || 23.55;
-    const refH = state.refScreen.height_m || 12.31;
-    const padX = showLabels ? 24 : 6;
-    const padTop = showLabels ? 16 : 5;
-    const padBot = showLabels ? 24 : 5;
-    const availW = svgW - padX * 2;
-    const availH = svgH - padTop - padBot;
-    const scale = Math.min(availW / refW, availH / refH);
+  function sizeRankMeta(c) {
+    if (c.size_rank == null) {
+      return { cls: "rank-small", short: "待核", full: "尺寸待核实" };
+    }
+    const r = Number(c.size_rank);
+    const total = c.size_ranked_total || state.refScreen.ranked_total || 31;
+    const tiedTxt = c.size_rank_tied ? "并列" : "";
+    const cls = r <= 5 ? "rank-top" : r <= 20 ? "rank-mid" : "rank-small";
+    return {
+      cls,
+      short: `#${r}${c.size_rank_tied ? "=" : ""}`,
+      full: `尺寸 #${r}${tiedTxt}/${total}`,
+    };
+  }
 
-    const rw = refW * scale;
-    const rh = refH * scale;
-    const rx = (svgW - rw) / 2;
-    const ry = padTop + (availH - rh) / 2;
+  /**
+   * 严格 1:1 真实物理米制比例银幕对比 SVG（零截断，左下角原点对齐）。
+   * - 外包参考框采用全广州所有有效银幕的最大宽(23.55m)×最大高(12.50m)，保证无任何银幕溢出或被裁切。
+   * - 所有影院共用同一个 pxPerMeter 缩放系数，横向比宽、纵向比高、整体比面积完全真实。
+   */
+  function buildScreenSvg(c, svgW, svgH, detailed = false) {
+    const envW = Number(state.refScreen.envelope_width_m || 23.55);
+    const envH = Number(state.refScreen.envelope_height_m || 12.50);
+    const maxAreaW = Number(state.refScreen.width_m || 23.55);
+    const maxAreaH = Number(state.refScreen.height_m || 12.31);
+
+    const padL = detailed ? 36 : 5;
+    const padR = detailed ? 18 : 5;
+    const padT = detailed ? 20 : 5;
+    const padB = detailed ? 38 : 5;
+    const availW = svgW - padL - padR;
+    const availH = svgH - padT - padB;
+    const pxPerM = Math.min(availW / envW, availH / envH);
+
+    const bw = envW * pxPerM;
+    const bh = envH * pxPerM;
+    const ox = padL + (availW - bw) / 2;   // 物理原点 X (0m)
+    const oy = padT + (availH - bh) / 2 + bh; // 物理原点 Y (0m，底边)
+    const topY = oy - bh;
+
+    // 5m 网格线
+    const gridLines = [];
+    for (let xM = 5; xM < envW; xM += 5) {
+      const gx = ox + xM * pxPerM;
+      gridLines.push(
+        `<line x1="${gx.toFixed(1)}" y1="${topY.toFixed(1)}" x2="${gx.toFixed(1)}" y2="${oy.toFixed(1)}" stroke="rgba(100,116,139,0.20)" stroke-width="0.8"/>`
+      );
+    }
+    for (let yM = 5; yM < envH; yM += 5) {
+      const gy = oy - yM * pxPerM;
+      gridLines.push(
+        `<line x1="${ox.toFixed(1)}" y1="${gy.toFixed(1)}" x2="${(ox + bw).toFixed(1)}" y2="${gy.toFixed(1)}" stroke="rgba(100,116,139,0.20)" stroke-width="0.8"/>`
+      );
+    }
+
+    // 详细视图绘制米制坐标轴刻度 + 美亚最大面积参照轮廓
+    let axisMarkup = "";
+    if (detailed) {
+      const xTicks = [0, 5, 10, 15, envW];
+      xTicks.forEach((xm) => {
+        const tx = ox + xm * pxPerM;
+        const lbl = xm === envW ? `${envW.toFixed(2)}m` : `${xm}`;
+        axisMarkup += `<line x1="${tx.toFixed(1)}" y1="${oy.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${(oy + 4).toFixed(1)}" stroke="#475569" stroke-width="1"/>`;
+        axisMarkup += `<text x="${tx.toFixed(1)}" y="${(oy + 14).toFixed(1)}" fill="#7C8FA8" font-size="9.5" text-anchor="${xm === envW ? "end" : xm === 0 ? "start" : "middle"}" font-family="ui-monospace, monospace">${lbl}</text>`;
+      });
+      const yTicks = [0, 5, 10, envH];
+      yTicks.forEach((ym) => {
+        const ty = oy - ym * pxPerM;
+        const lbl = ym === envH ? `${envH.toFixed(1)}` : `${ym}`;
+        axisMarkup += `<line x1="${(ox - 4).toFixed(1)}" y1="${ty.toFixed(1)}" x2="${ox.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="#475569" stroke-width="1"/>`;
+        axisMarkup += `<text x="${(ox - 6).toFixed(1)}" y="${(ty + 3).toFixed(1)}" fill="#7C8FA8" font-size="9.5" text-anchor="end" font-family="ui-monospace, monospace">${lbl}</text>`;
+      });
+      // 美亚最大商业幕参考虚线轮廓（当当前不是美亚时作为参照）
+      const mw = maxAreaW * pxPerM;
+      const mh = maxAreaH * pxPerM;
+      axisMarkup += `<rect x="${ox.toFixed(1)}" y="${(oy - mh).toFixed(1)}" width="${mw.toFixed(1)}" height="${mh.toFixed(1)}" fill="none" stroke="rgba(245,158,11,0.35)" stroke-dasharray="2 2" stroke-width="1"/>`;
+      axisMarkup += `<text x="${(ox + bw).toFixed(1)}" y="${(topY - 6).toFixed(1)}" fill="#7C8FA8" font-size="9.5" text-anchor="end">包络 ${envW.toFixed(2)}×${envH.toFixed(2)}m · 琥珀虚线: #1 美亚 ${maxAreaW.toFixed(2)}×${maxAreaH.toFixed(2)}m</text>`;
+    }
 
     if (!c.width_m || !c.height_m) {
       return `
         <svg viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" aria-label="银幕尺寸待核实">
-          <rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}"
-                rx="2" fill="rgba(148,163,184,0.05)" stroke="#334155" stroke-dasharray="3 3" stroke-width="1.1"/>
-          <text x="${(svgW / 2).toFixed(1)}" y="${(ry + rh / 2 + 4).toFixed(1)}"
-                fill="#64748B" font-size="${showLabels ? 12 : 9.5}" text-anchor="middle">待核实</text>
+          ${gridLines.join("")}
+          <rect x="${ox.toFixed(1)}" y="${topY.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}"
+                rx="1.5" fill="rgba(148,163,184,0.04)" stroke="#475569" stroke-dasharray="3 2.5" stroke-width="1"/>
+          ${axisMarkup}
+          <text x="${(ox + bw / 2).toFixed(1)}" y="${(oy - bh / 2 + 4).toFixed(1)}"
+                fill="#64748B" font-size="${detailed ? 12 : 9.5}" text-anchor="middle">尺寸待核实</text>
         </svg>`;
     }
 
-    const cw = Math.min(c.width_m * scale, rw);
-    const ch = Math.min(c.height_m * scale, rh);
-    const cx = (svgW - cw) / 2;
-    const cy = ry + (rh - ch); // 底边对齐，直观体现高度差
+    // 严格按物理米制换算，不做 clamp/min 截断
+    const cw = Number(c.width_m) * pxPerM;
+    const ch = Number(c.height_m) * pxPerM;
+    const cx = ox;
+    const cy = oy - ch;
     const stroke = tierStrokeColor(c);
-    const fillAlpha = c.tier === "XENON" && !c.maoyan_laser_detected ? "0.18" : "0.26";
+    const fillAlpha = c.tier === "XENON" && !c.maoyan_laser_detected ? "0.24" : "0.30";
     const fillRgb =
       c.tier === "COLA_12CH" ? "56,189,248" :
       c.tier === "LASER_XT" ? "16,185,129" :
@@ -92,27 +167,29 @@
 
     const wTxt = Number(c.width_m).toFixed(2);
     const hTxt = Number(c.height_m).toFixed(2);
+    const rankMeta = sizeRankMeta(c);
+
     let labelMarkup = "";
-    if (showLabels) {
+    if (detailed) {
+      const innerSize = cw > 110 ? 12.5 : 10.5;
       labelMarkup = `
-        <text x="${(rx + rw).toFixed(1)}" y="${(ry - 4).toFixed(1)}" fill="#64748B" font-size="10" text-anchor="end">
-          参考最大幕 ${refW.toFixed(2)}×${refH.toFixed(2)}m
-        </text>
-        <text x="${(svgW / 2).toFixed(1)}" y="${(cy + ch / 2 + 4).toFixed(1)}" fill="#E6EDF6" font-size="13" font-weight="700"
+        <text x="${(cx + cw / 2).toFixed(1)}" y="${(cy + ch / 2 + 4).toFixed(1)}" fill="#F1F5F9" font-size="${innerSize}" font-weight="700"
               text-anchor="middle" font-family="ui-monospace, monospace">
-          ${wTxt} × ${hTxt} m
+          ${wTxt}×${hTxt}m
         </text>
-        <text x="${(svgW / 2).toFixed(1)}" y="${(ry + rh + 15).toFixed(1)}" fill="${stroke}" font-size="11" text-anchor="middle">
-          面积 ${c.area_m2 != null ? Number(c.area_m2).toFixed(1) : "--"} m² · 占最大幕 ${c.area_pct_of_max ?? "--"}% · ${esc(c.aspect_ratio || "")}
+        <text x="${(ox + bw / 2).toFixed(1)}" y="${(oy + 30).toFixed(1)}" fill="${stroke}" font-size="11" font-weight="600" text-anchor="middle">
+          ${rankMeta.full} · 面积 ${c.area_m2 != null ? Number(c.area_m2).toFixed(1) : "--"}m² (${c.area_pct_of_max ?? "--"}%) · ${esc(c.aspect_ratio || "")}
         </text>`;
     }
 
     return `
-      <svg viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" aria-label="银幕比例对比图">
-        <rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}"
-              rx="2" fill="none" stroke="#334155" stroke-dasharray="3 3" stroke-width="1"/>
+      <svg viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" aria-label="1:1真实比例银幕对比图">
+        ${gridLines.join("")}
+        <rect x="${ox.toFixed(1)}" y="${topY.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}"
+              rx="1" fill="none" stroke="#475569" stroke-dasharray="3 2.5" stroke-width="${detailed ? 1.1 : 0.9}"/>
+        ${axisMarkup}
         <rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${cw.toFixed(1)}" height="${ch.toFixed(1)}"
-              rx="2" fill="rgba(${fillRgb},${fillAlpha})" stroke="${stroke}" stroke-width="${showLabels ? 2 : 1.4}"/>
+              rx="1.2" fill="rgba(${fillRgb},${fillAlpha})" stroke="${stroke}" stroke-width="${detailed ? 2.1 : 1.5}"/>
         ${labelMarkup}
       </svg>`;
   }
@@ -254,7 +331,11 @@
     $("kpiLowestPrice").textContent = s.lowest_price != null ? `¥${Number(s.lowest_price).toFixed(1)}` : "--";
     $("kpiFastestTime").textContent = s.fastest_transit_min != null ? `${Number(s.fastest_transit_min).toFixed(0)} 分钟` : "未缓存";
     $("kpiLaserCount").textContent = `${s.laser_count ?? 0} 家`;
-    $("kpiRefScreen").textContent = `${state.refScreen.width_m}×${state.refScreen.height_m}m`;
+    const maxA = state.refScreen.max_area_m2 ?? state.refScreen.area_m2;
+    const minA = state.refScreen.min_area_m2;
+    $("kpiRefScreen").textContent = maxA != null && minA != null
+      ? `${Number(maxA).toFixed(1)} / ${Number(minA).toFixed(1)}m²`
+      : `${state.refScreen.width_m}×${state.refScreen.height_m}m`;
   }
 
   function getFilteredSortedCinemas() {
@@ -320,10 +401,11 @@
     box.innerHTML = items
       .map((c) => {
         const badge = tierBadgeInfo(c);
+        const rankMeta = sizeRankMeta(c);
         const selected = c.shp_name === state.selectedName ? "selected" : "";
-        const miniSvg = buildScreenSvg(c, 92, 48, false);
+        const miniSvg = buildScreenSvg(c, 114, 62, false);
         const dimLabel = c.width_m && c.height_m
-          ? `${Number(c.width_m).toFixed(2)}×${Number(c.height_m).toFixed(2)}`
+          ? `${Number(c.width_m).toFixed(2)}×${Number(c.height_m).toFixed(2)}m`
           : "待核实";
 
         const priceHtml =
@@ -333,22 +415,36 @@
             : `<span class="metric-primary muted">${c.price_loaded ? "无排片" : "未查价"}</span>
                <span class="metric-sub">${c.price_loaded ? "待开预售" : "点刷新票价"}</span>`;
 
+        // 公交时间紧贴距离展示
         const distHtml =
           c.transit_min != null
-            ? `<span class="metric-primary cyan">${Number(c.transit_min).toFixed(0)} 分</span>
-               <span class="metric-sub">${Number(c.transit_km).toFixed(1)}km · ${c.transfer_count ?? 0}换乘</span>`
-            : `<span class="metric-primary">${c.straight_km != null ? `${Number(c.straight_km).toFixed(1)} km` : "--"}</span>
-               <span class="metric-sub">直线 · 未缓公交</span>`;
+            ? `<div class="commute-inline">
+                 <span class="metric-primary cyan">${Number(c.transit_min).toFixed(0)}分</span>
+                 <span class="commute-sep">·</span>
+                 <span class="commute-dist">${Number(c.transit_km).toFixed(1)}km</span>
+               </div>
+               <span class="metric-sub">${c.transit_cost_yuan != null ? `¥${c.transit_cost_yuan} · ` : ""}${c.transfer_count ?? 0}换乘 · 直线${Number(c.straight_km).toFixed(1)}km</span>`
+            : `<div class="commute-inline">
+                 <span class="commute-dist">直线 ${c.straight_km != null ? `${Number(c.straight_km).toFixed(1)}km` : "--"}</span>
+                 <span class="commute-pending-tag" title="配置地图 Key 后点击顶部「补齐缺失公交路线」获取最短时间">待缓公交</span>
+               </div>
+               <span class="metric-sub">点顶部补齐最短公交时间</span>`;
+
+        const routeLineHtml =
+          c.transit_cached && c.route_summary
+            ? `<div class="cinema-route-line" title="${esc(c.route_summary)}">公交：${esc(c.route_summary)}</div>`
+            : `<div class="cinema-route-line pending">${esc(c.upgrade_note || c.maoyan_addr || c.spec_source || "")}</div>`;
 
         return `
           <article class="cinema-card ${selected}" role="listitem" data-name="${esc(c.shp_name)}" tabindex="0">
             <div class="screen-mini">
-              ${miniSvg}
+              <div class="screen-mini-svg-wrap">${miniSvg}</div>
               <span class="screen-mini-cap">${esc(dimLabel)}</span>
             </div>
             <div class="cinema-main">
               <div class="cinema-title-row">
                 <span class="cinema-name">${esc(c.shp_name)}</span>
+                <span class="rank-pill ${rankMeta.cls}" title="${esc(rankMeta.full)}">${esc(rankMeta.full)}</span>
                 <span class="badge ${badge.cls}">${esc(badge.text)}</span>
                 <span class="badge badge-district">${esc(c.district)}</span>
               </div>
@@ -358,7 +454,7 @@
                 ${c.aspect_ratio ? `<span class="mono">${esc(c.aspect_ratio)}</span>` : ""}
                 ${c.value_score != null ? `<span class="score-pill">综合分 <strong class="mono">${c.value_score}</strong></span>` : ""}
               </div>
-              <div class="cinema-note">${esc(c.upgrade_note || c.maoyan_addr || c.spec_source || "")}</div>
+              ${routeLineHtml}
             </div>
             <div class="col-metric">${distHtml}</div>
             <div class="col-metric">${priceHtml}</div>
@@ -388,15 +484,25 @@
     body.classList.remove("hidden");
 
     const badge = tierBadgeInfo(c);
-    const bigSvg = buildScreenSvg(c, 340, 168, true);
+    const rankMeta = sizeRankMeta(c);
+    const bigSvg = buildScreenSvg(c, 348, 206, true);
     const { amapUrl, baiduUrl } = buildNavUrls(c);
 
     const routeBlock = c.transit_cached
       ? `<div class="route-card">
+           <div class="route-dual-kpis">
+             <div class="route-kpi-box">
+               <span>最短公交时间</span>
+               <strong class="cyan">${Number(c.transit_min).toFixed(0)} 分钟</strong>
+             </div>
+             <div class="route-kpi-box">
+               <span>公共交通距离</span>
+               <strong>${Number(c.transit_km).toFixed(2)} km</strong>
+             </div>
+           </div>
            <div class="route-stats">
-             <span class="cyan"><strong>${Number(c.transit_min).toFixed(0)} 分钟</strong>（最短）</span>
-             <span>${Number(c.transit_km).toFixed(2)} km</span>
-             ${c.transit_cost_yuan != null ? `<span class="gold">¥${c.transit_cost_yuan}</span>` : ""}
+             ${c.transit_cost_yuan != null ? `<span class="gold">票价 ¥${c.transit_cost_yuan}</span>` : ""}
+             <span>换乘 ${c.transfer_count ?? 0} 次</span>
              <span>步行 ${c.walking_m ?? "--"}m</span>
              ${c.candidate_count ? `<span class="muted">共比选${c.candidate_count}方案</span>` : ""}
            </div>
@@ -404,9 +510,15 @@
            <div class="muted" style="font-size:10.5px;margin-top:5px;">缓存时间：${esc(c.transit_fetched_at || "本地缓存")} · 来源：${esc(c.transit_provider.toUpperCase())}</div>
          </div>`
       : `<div class="route-card">
-           <div class="route-stats">
-             <span>直线距离 <strong>${c.straight_km ?? "--"} km</strong></span>
-             <span class="muted">暂无公交最短时间缓存</span>
+           <div class="route-dual-kpis">
+             <div class="route-kpi-box">
+               <span>最短公交时间</span>
+               <strong class="muted">待缓存</strong>
+             </div>
+             <div class="route-kpi-box">
+               <span>直线参考距离</span>
+               <strong>${c.straight_km ?? "--"} km</strong>
+             </div>
            </div>
            <div class="route-steps">配置高德/百度 Key 后点击上方「补齐缺失公交路线」，结果将永久缓存省额度。</div>
          </div>`;
@@ -434,6 +546,7 @@
     body.innerHTML = `
       <div class="ins-header">
         <div class="cinema-title-row">
+          <span class="rank-pill ${rankMeta.cls}">${esc(rankMeta.full)}</span>
           <span class="badge ${badge.cls}">${esc(badge.text)}</span>
           <span class="badge badge-district">${esc(c.district)}</span>
           ${c.user_edited ? `<span class="badge badge-xt">已手动校订</span>` : ""}
