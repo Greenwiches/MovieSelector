@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>广州 IMAX 选厅助手</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230B1018'/%3E%3Crect x='4' y='9' width='24' height='14' rx='2' fill='rgba(56,189,248,0.28)' stroke='%2338BDF8' stroke-width='2.4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部控制栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>广州 IMAX 选厅助手</h1>
+          <span class="brand-sub">32 家影院 · 猫眼实时票价 · 公交最短时间 · 等比例银幕对比</span>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <label class="field">
+          <span>影片</span>
+          <select id="movieSelect" aria-label="选择影片"></select>
+        </label>
+        <div class="field search-movie-wrap">
+          <span>搜片</span>
+          <div class="inline-group">
+            <input id="movieSearchInput" type="text" placeholder="输入片名回车搜" aria-label="搜索其他电影" />
+            <button id="btnSearchMovie" class="btn btn-ghost btn-sm" type="button">搜索</button>
+          </div>
+        </div>
+        <label class="field">
+          <span>日期</span>
+          <input id="dateInput" type="date" aria-label="观影日期" />
+        </label>
+        <button id="btnCrawlPrices" class="btn btn-primary" type="button">刷新猫眼票价</button>
+        <button id="btnExportXlsx" class="btn btn-ghost" type="button" title="导出 Excel 双表">导出 Excel</button>
+        <button id="btnExportCsv" class="btn btn-ghost" type="button" title="导出 CSV">CSV</button>
+        <button id="btnOpenSettings" class="btn btn-ghost" type="button">地图 Key 设置</button>
+      </div>
+    </header>
+
+    <!-- 省 API 缓存状态条 -->
+    <section class="cache-strip" aria-label="公共交通缓存状态">
+      <div class="cache-info">
+        <span class="status-dot" id="cacheDot"></span>
+        <span id="originLabelText">起点：广州大学生活区</span>
+        <span class="sep">·</span>
+        <span id="transitCacheText">公交缓存 0/32 家</span>
+        <span class="sep">·</span>
+        <span id="apiModeText" class="muted">当前查看 0 次 API 消耗</span>
+        <span class="sep">·</span>
+        <span id="priceCacheText" class="muted">尚未加载票价缓存</span>
+      </div>
+      <div class="cache-actions">
+        <button id="btnFetchMissingTransit" class="btn btn-emerald btn-sm" type="button">
+          补齐缺失公交路线
+        </button>
+        <button id="btnRefreshAllTransit" class="btn btn-ghost btn-sm" type="button">
+          重算全部
+        </button>
+      </div>
+    </section>
+
+    <!-- 后台任务进度条 -->
+    <div id="taskBanner" class="task-banner hidden" role="status" aria-live="polite">
+      <div class="task-banner-top">
+        <span id="taskMessage">准备中...</span>
+        <span id="taskCount" class="mono">0/0</span>
+      </div>
+      <div class="progress-track">
+        <div id="taskProgressBar" class="progress-fill" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- 关键指标概览 -->
+    <section class="kpi-row" aria-label="关键统计">
+      <div class="kpi-card">
+        <span class="kpi-label">有排片影院</span>
+        <strong class="kpi-val mono" id="kpiWithShows">-- / 32</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">最低 IMAX 票价</span>
+        <strong class="kpi-val mono gold" id="kpiLowestPrice">--</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">最快公共交通</span>
+        <strong class="kpi-val mono cyan" id="kpiFastestTime">--</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">激光厅数量</span>
+        <strong class="kpi-val mono green" id="kpiLaserCount">--</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">基准最大银幕</span>
+        <strong class="kpi-val mono" id="kpiRefScreen">23.55×12.31m</strong>
+      </div>
+    </section>
+
+    <!-- 主工作区：左筛选+卡片列表 / 右 Sticky 详情检查器 -->
+    <main class="workspace">
+      <section class="list-pane">
+        <div class="filter-bar">
+          <div class="chip-group" id="tierChips" role="group" aria-label="按 IMAX 等级筛选">
+            <button type="button" class="chip active" data-tier="ALL">全部</button>
+            <button type="button" class="chip" data-tier="COLA_12CH">CoLa 激光</button>
+            <button type="button" class="chip" data-tier="LASER_XT">Laser XT</button>
+            <button type="button" class="chip" data-tier="ANY_LASER">全部激光(含升级)</button>
+            <button type="button" class="chip" data-tier="XENON">数字氙灯</button>
+          </div>
+
+          <div class="filter-right">
+            <select id="districtSelect" aria-label="按行政区筛选">
+              <option value="ALL">全部行政区</option>
+            </select>
+            <input id="cinemaSearchInput" type="search" placeholder="筛选影院或地址..." aria-label="筛选影院" />
+            <label class="toggle-inline">
+              <input id="onlyWithShows" type="checkbox" />
+              <span>仅看有排片</span>
+            </label>
+            <select id="sortSelect" aria-label="排序方式">
+              <option value="value">综合推荐</option>
+              <option value="price">最低票价</option>
+              <option value="duration">公交最短时间</option>
+              <option value="distance">公交最短距离</option>
+              <option value="area">最大银幕面积</option>
+              <option value="tier">硬件等级优先</option>
+              <option value="straight">直线距离最近</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="list-meta">
+          <span id="visibleCountText">显示 0 家影院</span>
+          <span class="muted">实线高亮为当前银幕，虚线外框为广州最大商业幕参考（美亚云门店 23.55×12.31m）</span>
+        </div>
+
+        <div id="cinemaList" class="cinema-list" role="list"></div>
+      </section>
+
+      <!-- 右侧 Sticky 详情检查器 -->
+      <aside class="inspector" id="inspector" aria-label="影院详情检查器">
+        <div class="inspector-empty" id="inspectorEmpty">
+          点击左侧任意影院查看等比例银幕对比、公共交通最短路线与当日全部场次。
+        </div>
+        <div id="inspectorBody" class="hidden"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- 地图 API Key 与出发地设置弹窗 -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsTitle">地图 API 与出发地设置</h2>
+        <button id="btnCloseSettings" class="icon-btn" type="button" aria-label="关闭">&times;</button>
+      </div>
+      <form id="settingsForm" class="modal-body">
+        <div class="form-row">
+          <label for="cfgProvider">地图服务商</label>
+          <select id="cfgProvider">
+            <option value="amap">高德地图 Web服务（推荐）</option>
+            <option value="baidu">百度地图 服务端（时间短策略）</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="cfgAmapKey">高德 Web服务 Key <span id="amapKeyStatus" class="muted"></span></label>
+          <input id="cfgAmapKey" type="password" autocomplete="off" placeholder="留空则保留现有 Key 不变" />
+        </div>
+        <div class="form-row">
+          <label for="cfgBaiduAk">百度 服务端 AK <span id="baiduAkStatus" class="muted"></span></label>
+          <input id="cfgBaiduAk" type="password" autocomplete="off" placeholder="留空则保留现有 AK 不变" />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label for="cfgOrigin">出发地（POI 或 经度,纬度）</label>
+            <input id="cfgOrigin" type="text" placeholder="广州大学生活区" />
+          </div>
+          <div class="form-row">
+            <label for="cfgDepartTime">参考出发时间</label>
+            <input id="cfgDepartTime" type="time" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="cfgCoordSource">影院目标坐标来源</label>
+          <select id="cfgCoordSource">
+            <option value="auto">自动纠偏混杂坐标系（推荐）</option>
+            <option value="maoyan">优先使用猫眼官方 GCJ-02 坐标</option>
+            <option value="shp_wgs84">强制按 WGS84 转 GCJ-02</option>
+            <option value="shp_gcj02">强制保留原值作 GCJ-02</option>
+          </select>
+        </div>
+        <div class="form-tip">
+          注意：须申请 <strong>Web服务 / 服务端</strong> 类型 Key（勿选 JS API 浏览器端）。配置保存在本地 <code>.env</code>（已加入 .gitignore）。所有路线查询结果会持久缓存到 <code>cache/transit_cache.json</code>，切换影片或反复打开页面均消耗 <strong>0 次 API</strong>。
+        </div>
+        <div id="settingsFeedback" class="feedback hidden"></div>
+        <div class="modal-footer">
+          <button id="btnTestMapApi" class="btn btn-ghost" type="button">测试连通性（消耗1次API）</button>
+          <button class="btn btn-primary" type="submit">保存设置</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

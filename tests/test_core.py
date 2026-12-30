@@ -1,17 +1,22 @@
-"""核心模块单元测试（离线可跑）。"""
+"""核心模块与 Web 应用单元测试（离线可跑）。"""
 
 from __future__ import annotations
 
-import json
+import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import openpyxl
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_DIR))
 
+from app import create_app
+from app_service import ImaxAppService
+from cinema_specs import load_cinema_specs, save_user_spec_override
 from coord_utils import (
     DEFAULT_SHP_PATH,
     bd09_to_gcj02,
@@ -33,7 +38,6 @@ class TestCoordUtils(unittest.TestCase):
             g_lon, g_lat = wgs84_to_gcj02(lon, lat)
             w_lon, w_lat = gcj02_to_wgs84(g_lon, g_lat)
             self.assertLess(haversine_m(lon, lat, w_lon, w_lat), 1.0)
-            # 广州地区偏移应在数百米量级
             shift = haversine_m(lon, lat, g_lon, g_lat)
             self.assertTrue(200.0 < shift < 800.0, f"Unexpected shift: {shift}")
 
@@ -48,7 +52,6 @@ class TestCoordUtils(unittest.TestCase):
         self.assertEqual(len(cinemas), 32)
         wgs_rows = {c["row_index"] for c in cinemas if c["coord_note"] == "shp_geom(WGS84->GCJ02)"}
         gcj_rows = {c["row_index"] for c in cinemas if c["coord_note"] == "shp_geom(GCJ02)"}
-        # 实测核查：行 0~5 和行 7 为人工纠偏后的 WGS84，其余继承自 GCJ-02
         self.assertEqual(wgs_rows, {0, 1, 2, 3, 4, 5, 7})
         self.assertEqual(len(gcj_rows), 25)
 
@@ -75,21 +78,56 @@ class TestCinemaMatching(unittest.TestCase):
         m2, _, _ = match_shp_to_maoyan("广州万达影城(南岗万达广场店)", fake_maoyan)
         m3, _, _ = match_shp_to_maoyan("广州百丽言影城(IMAX猎德igc店)", fake_maoyan)
         self.assertEqual(m1["id"], 26277)
-        self.assertEqual(m2["id"], 36068)  # 不得误配萝岗 13388
+        self.assertEqual(m2["id"], 36068)
         self.assertEqual(m3["id"], 16407)
 
 
+class TestCinemaSpecs(unittest.TestCase):
+    def test_all_32_specs_loaded_and_override(self) -> None:
+        cinemas = load_imax_cinemas_from_shp(DEFAULT_SHP_PATH, coord_mode="auto")
+        specs = load_cinema_specs()
+        self.assertEqual(len(specs), 32)
+        for c in cinemas:
+            self.assertIn(c["shp_name"], specs)
+        with_dims = [k for k, v in specs.items() if v.get("width_m") and v.get("height_m")]
+        missing_dims = [k for k, v in specs.items() if not v.get("width_m") or not v.get("height_m")]
+        self.assertEqual(len(with_dims), 31)
+        self.assertEqual(missing_dims, ["广州万达影城(亚运城广场店)"])
+
+        # 验证用户覆盖持久化并自动计算面积与比例
+        with tempfile.TemporaryDirectory() as td:
+            ov_path = Path(td) / "user_specs_override.json"
+            save_user_spec_override(
+                "广州万达影城(亚运城广场店)",
+                {"width_m": 20.0, "height_m": 10.5, "tier": "LASER_XT"},
+                override_path=ov_path,
+            )
+            merged = load_cinema_specs(override_path=ov_path)
+            target = merged["广州万达影城(亚运城广场店)"]
+            self.assertTrue(target["user_edited"])
+            self.assertEqual(target["area_m2"], 210.0)
+            self.assertEqual(target["aspect_ratio"], "1.90:1")
+            self.assertEqual(target["tier"], "LASER_XT")
+
+
 class TestTransitRouter(unittest.TestCase):
-    def test_amap_parse_and_coord_order_and_cache(self) -> None:
+    def test_amap_picks_shortest_duration_and_cache(self) -> None:
         sample_amap = {
             "status": "1",
             "info": "OK",
             "route": {
                 "transits": [
                     {
-                        "distance": "12450",
-                        "duration": "2460",
+                        "distance": "12000",
+                        "duration": "3000",  # 50min，较慢但排第一
                         "cost": "4.0",
+                        "walking_distance": "600",
+                        "segments": [{"bus": {"buslines": [{"name": "慢线公交", "departure_stop": {"name": "A"}, "arrival_stop": {"name": "B"}}]}}],
+                    },
+                    {
+                        "distance": "12450",
+                        "duration": "2100",  # 35min，最短！
+                        "cost": "5.0",
                         "walking_distance": "820",
                         "segments": [
                             {"walking": {"distance": "350"}},
@@ -106,15 +144,17 @@ class TestTransitRouter(unittest.TestCase):
                             },
                             {"walking": {"distance": "470"}},
                         ],
-                    }
+                    },
                 ]
             },
         }
         parsed = _parse_amap_transit(sample_amap)
+        self.assertEqual(parsed["duration_s"], 2100)
         self.assertEqual(parsed["distance_m"], 12450)
-        self.assertEqual(parsed["duration_s"], 2460)
-        self.assertEqual(parsed["cost_yuan"], 4.0)
+        self.assertEqual(parsed["cost_yuan"], 5.0)
         self.assertEqual(parsed["walking_m"], 820)
+        self.assertEqual(parsed["candidate_count"], 2)
+        self.assertEqual(parsed["transfer_count"], 0)
         self.assertIn("地铁4号线(大学城北-万胜围)", parsed["route_summary"])
 
         with tempfile.TemporaryDirectory() as td:
@@ -131,28 +171,38 @@ class TestTransitRouter(unittest.TestCase):
                 min_interval_s=0,
                 session=mock_sess,
             )
+            # 未命中时零 API 查询必须返回 None 且不发起请求
+            self.assertIsNone(router.get_cached_transit((113.3688, 23.0445), (113.382445, 23.097072)))
+            self.assertEqual(mock_sess.get.call_count, 0)
+
             res1 = router.plan_transit((113.3688, 23.0445), (113.382445, 23.097072), target_date="2026-12-28")
             self.assertEqual(res1["transit_km"], 12.45)
-            self.assertEqual(res1["transit_min"], 41.0)
-            self.assertEqual(res1["transit_cost_yuan"], 4.0)
-            # 断言高德参数为 经度,纬度
+            self.assertEqual(res1["transit_min"], 35.0)
+            self.assertFalse(res1["cached"])
             called_params = mock_sess.get.call_args.kwargs["params"]
             self.assertEqual(called_params["origin"], "113.368800,23.044500")
             self.assertEqual(called_params["destination"], "113.382445,23.097072")
 
-            # 第二次命中缓存，不再发起网络请求
+            # 第二次命中缓存
             res2 = router.plan_transit((113.3688, 23.0445), (113.382445, 23.097072), target_date="2026-12-28")
             self.assertEqual(mock_sess.get.call_count, 1)
-            self.assertEqual(res2["transit_km"], 12.45)
+            self.assertTrue(res2["cached"])
+            self.assertEqual(res2["transit_min"], 35.0)
 
-    def test_baidu_parse_and_coord_order(self) -> None:
+    def test_baidu_picks_shortest_and_default_strategy_4(self) -> None:
         sample_baidu = {
             "status": 0,
             "result": {
                 "routes": [
                     {
+                        "distance": 13500,
+                        "duration": 3300,  # 55min
+                        "price": 4,
+                        "steps": [[{"vehicle_info": {"type": 5}, "distance": 400}]],
+                    },
+                    {
                         "distance": 13100,
-                        "duration": 2700,
+                        "duration": 2400,  # 40min 最短
                         "price": 5,
                         "steps": [
                             [{"vehicle_info": {"type": 5}, "distance": 400}],
@@ -171,15 +221,13 @@ class TestTransitRouter(unittest.TestCase):
                             ],
                             [{"vehicle_info": {"type": 5}, "distance": 500}],
                         ],
-                    }
+                    },
                 ]
             },
         }
         parsed = _parse_baidu_transit(sample_baidu)
-        self.assertEqual(parsed["distance_m"], 13100)
-        self.assertEqual(parsed["duration_s"], 2700)
-        self.assertEqual(parsed["cost_yuan"], 5.0)
-        self.assertEqual(parsed["walking_m"], 900)
+        self.assertEqual(parsed["duration_s"], 2400)
+        self.assertEqual(parsed["candidate_count"], 2)
         self.assertIn("地铁4号线(大学城北-万胜围)", parsed["route_summary"])
 
         with tempfile.TemporaryDirectory() as td:
@@ -195,14 +243,14 @@ class TestTransitRouter(unittest.TestCase):
                 min_interval_s=0,
                 session=mock_sess,
             )
+            self.assertEqual(router.strategy, "4")
             res = router.plan_transit((113.3688, 23.0445), (113.382445, 23.097072))
-            self.assertEqual(res["transit_km"], 13.1)
-            self.assertEqual(res["transit_min"], 45.0)
-            # 断言百度参数为 纬度,经度 且声明 coord_type=gcj02
+            self.assertEqual(res["transit_min"], 40.0)
             called_params = mock_sess.get.call_args.kwargs["params"]
             self.assertEqual(called_params["origin"], "23.044500,113.368800")
             self.assertEqual(called_params["destination"], "23.097072,113.382445")
             self.assertEqual(called_params["coord_type"], "gcj02")
+            self.assertEqual(called_params["tactics_incity"], "4")
 
     def test_no_key_degradation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -213,6 +261,50 @@ class TestTransitRouter(unittest.TestCase):
             self.assertEqual(res["provider"], "straight_only")
             self.assertIsNone(res["transit_km"])
             self.assertGreater(res["straight_km"], 5.0)
+
+
+class TestFlaskApp(unittest.TestCase):
+    def test_api_endpoints_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            svc = ImaxAppService(
+                env_path=tdir / ".env",
+                price_cache_path=tdir / "price_cache.json",
+                transit_cache_path=tdir / "transit_cache.json",
+                origin_cache_path=tdir / "origin_cache.json",
+                override_path=tdir / "user_specs_override.json",
+            )
+            client = create_app(service=svc).test_client()
+
+            r_home = client.get("/")
+            self.assertEqual(r_home.status_code, 200)
+            self.assertIn("广州 IMAX 选厅助手", r_home.get_data(as_text=True))
+
+            r_boot = client.get("/api/bootstrap")
+            self.assertEqual(r_boot.status_code, 200)
+            self.assertEqual(r_boot.get_json()["transit_cache_stats"]["total"], 32)
+
+            r_board = client.get("/api/board")
+            self.assertEqual(r_board.status_code, 200)
+            board = r_board.get_json()
+            self.assertEqual(len(board["cinemas"]), 32)
+
+            r_spec = client.post(
+                "/api/specs",
+                json={"shp_name": "广州万达影城(亚运城广场店)", "width_m": 19.5, "height_m": 10.2, "tier": "XENON"},
+            )
+            self.assertEqual(r_spec.status_code, 200)
+            self.assertEqual(r_spec.get_json()["spec"]["area_m2"], 198.9)
+
+            r_xlsx = client.get("/api/export?format=xlsx")
+            self.assertEqual(r_xlsx.status_code, 200)
+            wb = openpyxl.load_workbook(io.BytesIO(r_xlsx.data), read_only=True)
+            self.assertEqual(wb.sheetnames, ["影院汇总对比", "IMAX场次明细"])
+            wb.close()
+
+            r_csv = client.get("/api/export?format=csv")
+            self.assertEqual(r_csv.status_code, 200)
+            self.assertIn("影院名称(SHP)", r_csv.data.decode("utf-8-sig"))
 
 
 if __name__ == "__main__":
