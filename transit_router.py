@@ -36,6 +36,10 @@ DEFAULT_ORIGIN_CACHE_PATH = DEFAULT_CACHE_DIR / "origin_cache.json"
 _LONLAT_RE = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*$")
 
 
+class RateLimitError(RuntimeError):
+    """地图 API 触发单秒 QPS/并发上限时抛出，供上层自动退避重试。"""
+
+
 def parse_lonlat(text: str) -> Optional[tuple[float, float]]:
     """解析 `经度,纬度` 文本（限制在广州及周边合理范围 112~115, 22~24.5）。"""
     m = _LONLAT_RE.match(text or "")
@@ -122,7 +126,10 @@ def _parse_single_amap_transit(t: dict[str, Any]) -> dict[str, Any]:
 def _parse_amap_transit(data: dict[str, Any]) -> Optional[dict[str, Any]]:
     """解析高德 v3 `direction/transit/integrated` 响应 JSON，严格选择耗时最短方案。"""
     if str(data.get("status")) != "1":
-        info = data.get("info") or "unknown"
+        info = str(data.get("info") or "unknown")
+        infocode = str(data.get("infocode") or "")
+        if info == "CUQPS_HAS_EXCEEDED_THE_LIMIT" or infocode == "10021":
+            raise RateLimitError(f"高德 API 触发单秒 QPS 限制 ({info}/{infocode})")
         raise RuntimeError(f"高德公交规划 API 返回异常: status={data.get('status')}, info={info}")
     transits = (data.get("route") or {}).get("transits") or []
     if not transits:
@@ -189,9 +196,12 @@ def _parse_single_baidu_route(r: dict[str, Any]) -> dict[str, Any]:
 
 def _parse_baidu_transit(data: dict[str, Any]) -> Optional[dict[str, Any]]:
     """解析百度 v2 `direction/v2/transit` 响应 JSON，严格选择耗时最短方案。"""
-    if int(data.get("status", -1)) != 0:
+    status_code = int(data.get("status", -1))
+    if status_code != 0:
         msg = data.get("message") or "unknown"
-        raise RuntimeError(f"百度公交规划 API 返回异常: status={data.get('status')}, message={msg}")
+        if status_code in (302, 401):
+            raise RateLimitError(f"百度 API 触发并发限制 (status={status_code}, {msg})")
+        raise RuntimeError(f"百度公交规划 API 返回异常: status={status_code}, message={msg}")
     routes = (data.get("result") or {}).get("routes") or []
     if not routes:
         return None
@@ -216,7 +226,9 @@ class TransitRouter:
         cache_path: str | Path = DEFAULT_CACHE_PATH,
         origin_cache_path: Optional[str | Path] = None,
         timeout: int = 10,
-        min_interval_s: float = 0.25,
+        min_interval_s: float = 0.6,
+        max_qps_retries: int = 3,
+        retry_backoffs: tuple[float, ...] = (1.2, 2.4, 4.0),
         session: Optional[requests.Session] = None,
     ) -> None:
         self.provider = provider.lower().strip()
@@ -236,6 +248,8 @@ class TransitRouter:
             self.origin_cache_path = Path(origin_cache_path)
         self.timeout = timeout
         self.min_interval_s = min_interval_s
+        self.max_qps_retries = max_qps_retries
+        self.retry_backoffs = retry_backoffs
         self.session = session or requests.Session()
         self._last_req_ts = 0.0
         self._cache: dict[str, dict[str, Any]] = self._load_json_file(self.cache_path)
@@ -518,49 +532,74 @@ class TransitRouter:
 
         o_lon, o_lat = origin_lonlat
         d_lon, d_lat = dest_lonlat
-        self._throttle()
-        if self.provider == "amap":
-            params = {
-                "key": self.api_key,
-                "origin": f"{o_lon:.6f},{o_lat:.6f}",
-                "destination": f"{d_lon:.6f},{d_lat:.6f}",
-                "city": "020",
-                "cityd": "020",
-                "strategy": self.strategy,
-                "time": self.depart_time,
-                "nightflag": "0",
-            }
-            if target_date:
-                params["date"] = target_date
-            resp = self.session.get(
-                "https://restapi.amap.com/v3/direction/transit/integrated",
-                params=params,
-                timeout=self.timeout,
-            )
-            resp.raise_for_status()
-            payload = _safe_json(resp, "高德公交规划")
-            if payload is None:
-                raise RuntimeError("高德公交规划接口返回了非 JSON 页面（可能触发临时风控或网络拦截），请稍后重试")
-            parsed = _parse_amap_transit(payload)
-        else:
-            # 严格注意：百度 API 坐标顺序为 纬度,经度；strategy 默认为 "4"（时间短）
-            params = {
-                "ak": self.api_key,
-                "origin": f"{o_lat:.6f},{o_lon:.6f}",
-                "destination": f"{d_lat:.6f},{d_lon:.6f}",
-                "coord_type": "gcj02",
-                "tactics_incity": self.strategy,
-            }
-            resp = self.session.get(
-                "https://api.map.baidu.com/direction/v2/transit",
-                params=params,
-                timeout=self.timeout,
-            )
-            resp.raise_for_status()
-            payload = _safe_json(resp, "百度公交规划")
-            if payload is None:
-                raise RuntimeError("百度公交规划接口返回了非 JSON 页面，请稍后重试")
-            parsed = _parse_baidu_transit(payload)
+        parsed: Optional[dict[str, Any]] = None
+        for attempt in range(self.max_qps_retries + 1):
+            self._throttle()
+            try:
+                if self.provider == "amap":
+                    params = {
+                        "key": self.api_key,
+                        "origin": f"{o_lon:.6f},{o_lat:.6f}",
+                        "destination": f"{d_lon:.6f},{d_lat:.6f}",
+                        "city": "020",
+                        "cityd": "020",
+                        "strategy": self.strategy,
+                        "time": self.depart_time,
+                        "nightflag": "0",
+                    }
+                    if target_date:
+                        params["date"] = target_date
+                    resp = self.session.get(
+                        "https://restapi.amap.com/v3/direction/transit/integrated",
+                        params=params,
+                        timeout=self.timeout,
+                    )
+                    resp.raise_for_status()
+                    payload = _safe_json(resp, "高德公交规划")
+                    if payload is None:
+                        raise RuntimeError("高德公交规划接口返回了非 JSON 页面（可能触发临时风控或网络拦截），请稍后重试")
+                    parsed = _parse_amap_transit(payload)
+                else:
+                    # 严格注意：百度 API 坐标顺序为 纬度,经度；strategy 默认为 "4"（时间短）
+                    params = {
+                        "ak": self.api_key,
+                        "origin": f"{o_lat:.6f},{o_lon:.6f}",
+                        "destination": f"{d_lat:.6f},{d_lon:.6f}",
+                        "coord_type": "gcj02",
+                        "tactics_incity": self.strategy,
+                    }
+                    resp = self.session.get(
+                        "https://api.map.baidu.com/direction/v2/transit",
+                        params=params,
+                        timeout=self.timeout,
+                    )
+                    resp.raise_for_status()
+                    payload = _safe_json(resp, "百度公交规划")
+                    if payload is None:
+                        raise RuntimeError("百度公交规划接口返回了非 JSON 页面，请稍后重试")
+                    parsed = _parse_baidu_transit(payload)
+                break
+            except RateLimitError as exc:
+                self.min_interval_s = min(1.5, round(self.min_interval_s + 0.3, 2))
+                if attempt >= self.max_qps_retries:
+                    raise RuntimeError(
+                        f"{exc}，已自动重试 {self.max_qps_retries} 次仍受限，已完成部分已自动保存，请稍后再点补齐。"
+                    ) from exc
+                wait_s = (
+                    self.retry_backoffs[attempt]
+                    if attempt < len(self.retry_backoffs)
+                    else self.retry_backoffs[-1]
+                )
+                logger.warning(
+                    "%s，已将间隔调至 %.1fs 并于 %.1fs 后重试 (%d/%d)",
+                    exc,
+                    self.min_interval_s,
+                    wait_s,
+                    attempt + 1,
+                    self.max_qps_retries,
+                )
+                if wait_s > 0:
+                    time.sleep(wait_s)
 
         if not parsed:
             base_result["route_summary"] = "未查询到公共交通方案"

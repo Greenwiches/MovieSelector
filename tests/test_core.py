@@ -334,6 +334,51 @@ class TestTransitRouter(unittest.TestCase):
             self.assertEqual(lonlat, (113.375652, 23.041667))
             self.assertIn("高德Geo", label)
 
+    def test_amap_qps_limit_auto_backoff_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            mock_sess = MagicMock()
+            r_limit = MagicMock()
+            r_limit.json.return_value = {
+                "status": "0",
+                "info": "CUQPS_HAS_EXCEEDED_THE_LIMIT",
+                "infocode": "10021",
+            }
+            r_ok = MagicMock()
+            r_ok.json.return_value = {
+                "status": "1",
+                "info": "OK",
+                "route": {
+                    "transits": [
+                        {
+                            "distance": "9500",
+                            "duration": "1800",
+                            "cost": "4.0",
+                            "walking_distance": "400",
+                            "segments": [],
+                        }
+                    ]
+                },
+            }
+            mock_sess.get.side_effect = [r_limit, r_limit, r_ok]
+
+            router = TransitRouter(
+                provider="amap",
+                api_key="test-key",
+                cache_path=tdir / "transit_cache.json",
+                origin_cache_path=tdir / "origin_cache.json",
+                min_interval_s=0.0,
+                retry_backoffs=(0.0, 0.0, 0.0),
+                session=mock_sess,
+            )
+            res = router.plan_transit((113.375652, 23.041667), (113.382445, 23.097072))
+            self.assertEqual(mock_sess.get.call_count, 3)
+            self.assertEqual(res["transit_min"], 30.0)
+            self.assertEqual(res["transit_km"], 9.5)
+            # 两次触发限流后，请求间隔应自适应增大（0.0 -> 0.3 -> 0.6）
+            self.assertGreater(router.min_interval_s, 0.0)
+            self.assertAlmostEqual(router.min_interval_s, 0.6, places=2)
+
     def test_no_key_degradation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             router = TransitRouter(provider="amap", api_key="", cache_path=Path(td) / "empty.json")
