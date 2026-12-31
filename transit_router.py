@@ -47,6 +47,18 @@ def parse_lonlat(text: str) -> Optional[tuple[float, float]]:
     return None
 
 
+def _safe_json(resp: requests.Response, api_label: str) -> Optional[dict[str, Any]]:
+    """安全解析响应 JSON；遇到 HTML 拦截页等非 JSON 响应时记录日志并返回 None。"""
+    try:
+        data = resp.json()
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        ct = resp.headers.get("Content-Type", "")
+        snippet = (resp.text or "")[:120].replace("\r", " ").replace("\n", " ")
+        logger.warning("%s 返回了非 JSON 内容 (status=%s, ct=%s): %s", api_label, resp.status_code, ct, snippet)
+        return None
+
+
 def _short_line_name(name: str) -> str:
     """精简公交/地铁线路名称（去除括号内首末站冗长描述）。"""
     if not name:
@@ -392,28 +404,30 @@ class TransitRouter:
 
         resolved: Optional[tuple[tuple[float, float], str]] = None
         if self.provider == "amap":
+            # 优先使用高德新版搜索 POI 2.0（v5/place/text，旧版 v3/place/text 可能返回 HTML 拦截页）
             self._throttle()
             resp = self.session.get(
-                "https://restapi.amap.com/v3/place/text",
+                "https://restapi.amap.com/v5/place/text",
                 params={
                     "key": self.api_key,
                     "keywords": origin,
-                    "city": "广州",
-                    "citylimit": "true",
-                    "offset": 1,
+                    "region": "广州",
+                    "city_limit": "true",
+                    "page_size": 1,
                 },
                 timeout=self.timeout,
             )
             resp.raise_for_status()
-            data = resp.json()
-            pois = data.get("pois") or []
-            if str(data.get("status")) == "1" and pois and pois[0].get("location"):
+            data = _safe_json(resp, "高德POI 2.0")
+            pois = (data or {}).get("pois") or []
+            if data and str(data.get("status")) == "1" and pois and pois[0].get("location"):
                 lon_s, lat_s = pois[0]["location"].split(",")
                 resolved = (
                     (float(lon_s), float(lat_s)),
                     f"{pois[0].get('name', origin)}[高德POI]",
                 )
             else:
+                # 回退高德地理编码 v3/geocode/geo
                 self._throttle()
                 g_resp = self.session.get(
                     "https://restapi.amap.com/v3/geocode/geo",
@@ -421,9 +435,9 @@ class TransitRouter:
                     timeout=self.timeout,
                 )
                 g_resp.raise_for_status()
-                g_data = g_resp.json()
-                geos = g_data.get("geocodes") or []
-                if str(g_data.get("status")) == "1" and geos and geos[0].get("location"):
+                g_data = _safe_json(g_resp, "高德地理编码")
+                geos = (g_data or {}).get("geocodes") or []
+                if g_data and str(g_data.get("status")) == "1" and geos and geos[0].get("location"):
                     lon_s, lat_s = geos[0]["location"].split(",")
                     resolved = (
                         (float(lon_s), float(lat_s)),
@@ -444,9 +458,9 @@ class TransitRouter:
                 timeout=self.timeout,
             )
             resp.raise_for_status()
-            data = resp.json()
-            results = data.get("results") or []
-            if int(data.get("status", -1)) == 0 and results and results[0].get("location"):
+            data = _safe_json(resp, "百度POI搜索")
+            results = (data or {}).get("results") or []
+            if data and int(data.get("status", -1)) == 0 and results and results[0].get("location"):
                 loc = results[0]["location"]
                 resolved = (
                     (float(loc["lng"]), float(loc["lat"])),
@@ -524,7 +538,10 @@ class TransitRouter:
                 timeout=self.timeout,
             )
             resp.raise_for_status()
-            parsed = _parse_amap_transit(resp.json())
+            payload = _safe_json(resp, "高德公交规划")
+            if payload is None:
+                raise RuntimeError("高德公交规划接口返回了非 JSON 页面（可能触发临时风控或网络拦截），请稍后重试")
+            parsed = _parse_amap_transit(payload)
         else:
             # 严格注意：百度 API 坐标顺序为 纬度,经度；strategy 默认为 "4"（时间短）
             params = {
@@ -540,7 +557,10 @@ class TransitRouter:
                 timeout=self.timeout,
             )
             resp.raise_for_status()
-            parsed = _parse_baidu_transit(resp.json())
+            payload = _safe_json(resp, "百度公交规划")
+            if payload is None:
+                raise RuntimeError("百度公交规划接口返回了非 JSON 页面，请稍后重试")
+            parsed = _parse_baidu_transit(payload)
 
         if not parsed:
             base_result["route_summary"] = "未查询到公共交通方案"

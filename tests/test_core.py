@@ -271,6 +271,69 @@ class TestTransitRouter(unittest.TestCase):
             self.assertEqual(called_params["coord_type"], "gcj02")
             self.assertEqual(called_params["tactics_incity"], "4")
 
+    def test_amap_origin_v5_and_html_fallback(self) -> None:
+        # 1. 验证优先调用高德 v5/place/text 并写入 origin_cache.json
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            mock_sess = MagicMock()
+            r_v5 = MagicMock()
+            r_v5.json.return_value = {
+                "status": "1",
+                "info": "OK",
+                "pois": [{"name": "广州大学大学城校区生活区", "location": "113.375652,23.041667"}],
+            }
+            mock_sess.get.return_value = r_v5
+
+            router = TransitRouter(
+                provider="amap",
+                api_key="test-key",
+                cache_path=tdir / "transit_cache.json",
+                origin_cache_path=tdir / "origin_cache.json",
+                min_interval_s=0,
+                session=mock_sess,
+            )
+            lonlat, label = router.resolve_origin("广州大学生活区")
+            self.assertIn("v5/place/text", mock_sess.get.call_args.args[0])
+            self.assertEqual(lonlat, (113.375652, 23.041667))
+            self.assertIn("广州大学大学城校区生活区", label)
+            self.assertTrue((tdir / "origin_cache.json").exists())
+
+            # 第二次命中缓存，不再请求网络
+            lonlat2, _ = router.resolve_origin("广州大学生活区")
+            self.assertEqual(lonlat2, lonlat)
+            self.assertEqual(mock_sess.get.call_count, 1)
+
+        # 2. 模拟首个接口返回 HTML 拦截页，验证不崩溃且自动回退 v3/geocode/geo
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            mock_sess = MagicMock()
+            r_html = MagicMock()
+            r_html.status_code = 200
+            r_html.headers = {"Content-Type": "text/html;charset=UTF-8"}
+            r_html.text = "\r\n<a id='a-link' href='https://bixi.alicdn.com/punish'></a>"
+            r_html.json.side_effect = ValueError("Expecting value: line 2 column 1 (char 2)")
+
+            r_geo = MagicMock()
+            r_geo.json.return_value = {
+                "status": "1",
+                "geocodes": [{"formatted_address": "广东省广州市番禺区广州大学(大学城校区)生活区", "location": "113.375652,23.041667"}],
+            }
+            mock_sess.get.side_effect = [r_html, r_geo]
+
+            router = TransitRouter(
+                provider="amap",
+                api_key="test-key",
+                cache_path=tdir / "transit_cache.json",
+                origin_cache_path=tdir / "origin_cache.json",
+                min_interval_s=0,
+                session=mock_sess,
+            )
+            lonlat, label = router.resolve_origin("广州大学生活区")
+            self.assertEqual(mock_sess.get.call_count, 2)
+            self.assertIn("v3/geocode/geo", mock_sess.get.call_args.args[0])
+            self.assertEqual(lonlat, (113.375652, 23.041667))
+            self.assertIn("高德Geo", label)
+
     def test_no_key_degradation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             router = TransitRouter(provider="amap", api_key="", cache_path=Path(td) / "empty.json")
