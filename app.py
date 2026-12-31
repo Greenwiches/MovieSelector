@@ -21,6 +21,7 @@ from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
 from app_service import ImaxAppService
+from maoyan_crawler import RiskControlError
 
 PROJECT_DIR = Path(__file__).resolve().parent
 STATIC_DIR = PROJECT_DIR / "static"
@@ -75,6 +76,30 @@ def create_app(service: ImaxAppService | None = None) -> Flask:
             return jsonify({"task": task})
         except Exception as exc:
             return jsonify({"error": str(exc)}), 500
+
+    @flask_app.post("/api/crawl-cinema")
+    def api_crawl_cinema():
+        data = request.get_json(silent=True) or {}
+        shp_name = str(data.get("shp_name") or "").strip()
+        movie_id = data.get("movie_id")
+        movie_name = str(data.get("movie_name") or "").strip()
+        date = str(data.get("date") or "").strip()
+        if not shp_name or not movie_id or not date:
+            return jsonify({"error": "缺少 shp_name、movie_id 或 date"}), 400
+        try:
+            res = svc.crawl_single_cinema_price(
+                shp_name=shp_name,
+                movie_id=int(movie_id),
+                movie_name=movie_name or f"影片{movie_id}",
+                date=date,
+            )
+            return jsonify({"ok": True, "result": res})
+        except RiskControlError as exc:
+            return jsonify({"error": str(exc)}), 429
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 502
 
     @flask_app.post("/api/fetch-transit")
     def api_fetch_transit():

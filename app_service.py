@@ -25,7 +25,12 @@ from cinema_specs import (
     save_user_spec_override,
 )
 from coord_utils import DEFAULT_SHP_PATH, haversine_m, load_imax_cinemas_from_shp
-from maoyan_crawler import MaoyanCrawler, RiskControlError, match_shp_to_maoyan
+from maoyan_crawler import (
+    KNOWN_SHP_TO_MAOYAN_ID,
+    MaoyanCrawler,
+    RiskControlError,
+    match_shp_to_maoyan,
+)
 from transit_router import (
     DEFAULT_ORIGIN_NAME,
     TransitRouter,
@@ -652,29 +657,92 @@ class ImaxAppService:
 
     # ---------- 后台抓价（同步可复用 + 异步任务） ----------
 
+    def crawl_single_cinema_price(
+        self,
+        shp_name: str,
+        movie_id: int,
+        movie_name: str,
+        date: str,
+        crawler: Optional[MaoyanCrawler] = None,
+    ) -> dict[str, Any]:
+        """单家影院按需刷新猫眼 IMAX 票价并立即落盘（温和低频，减少触发风控概率）。"""
+        name = (shp_name or "").strip()
+        if not name:
+            raise ValueError("影院名称不能为空")
+        client = crawler or MaoyanCrawler()
+        cid = KNOWN_SHP_TO_MAOYAN_ID.get(name)
+        if cid is None:
+            maoyan_cinemas = client.fetch_gz_imax_cinemas(date)
+            mc, _ratio, _mtype = match_shp_to_maoyan(name, maoyan_cinemas)
+            if mc is None:
+                raise ValueError(f"未匹配到影院 [{name}] 的猫眼 ID")
+            cid = int(mc["id"])
+
+        info = client.fetch_cinema_imax_shows(int(cid), int(movie_id), date)
+        info["maoyan_laser_detected"] = any(
+            "激光" in (s.get("hall") or "") for s in info.get("imax_shows") or []
+        )
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        key = self._price_key(movie_id, date)
+        with self._price_lock:
+            entry = dict(self._price_cache.get(key) or {})
+            cinemas_data = dict(entry.get("cinemas") or {})
+            cinemas_data[name] = info
+            entry.update(
+                {
+                    "movie_id": int(movie_id),
+                    "movie_name": movie_name or entry.get("movie_name") or f"影片{movie_id}",
+                    "date": date,
+                    "fetched_at": now_str,
+                    "cinemas": cinemas_data,
+                }
+            )
+            self._price_cache[key] = entry
+            self._save_price_cache()
+
+        return {
+            "shp_name": name,
+            "cinema_id": int(cid),
+            "imax_show_count": info.get("imax_show_count", 0),
+            "imax_min_price": info.get("imax_min_price"),
+            "fetched_at": now_str,
+        }
+
     def crawl_prices_sync(
         self,
         movie_id: int,
         movie_name: str,
         date: str,
         on_progress: Optional[Any] = None,
+        crawler: Optional[MaoyanCrawler] = None,
     ) -> dict[str, Any]:
-        """抓取 32 家 SHP 影院某片指定日期的猫眼 IMAX 场次与票价并写入本地缓存。"""
+        """抓取 32 家 SHP 影院某片指定日期的猫眼 IMAX 场次与票价（逐家立即落盘，断点不丢）。"""
         cfg = self.get_raw_config()
         shp_cinemas = self._get_shp_cinemas(cfg["COORD_SOURCE"])
-        crawler = MaoyanCrawler()
-        maoyan_cinemas = crawler.fetch_gz_imax_cinemas(date)
+        client = crawler or MaoyanCrawler()
+
+        # 仅在存在未知影院时才请求 cinemaList，减少无谓请求
+        need_list = any(c["shp_name"] not in KNOWN_SHP_TO_MAOYAN_ID for c in shp_cinemas)
+        maoyan_cinemas = client.fetch_gz_imax_cinemas(date) if need_list else []
+
+        key = self._price_key(movie_id, date)
+        with self._price_lock:
+            prev_entry = self._price_cache.get(key) or {}
+            cinemas_data: dict[str, dict[str, Any]] = dict(prev_entry.get("cinemas") or {})
 
         total = len(shp_cinemas)
-        cinemas_data: dict[str, dict[str, Any]] = {}
         matched_count = 0
         with_shows_count = 0
 
         for idx, shp_c in enumerate(shp_cinemas, start=1):
             name = shp_c["shp_name"]
-            mc, _ratio, _mtype = match_shp_to_maoyan(name, maoyan_cinemas)
-            if mc is None:
-                cinemas_data[name] = {
+            cid = KNOWN_SHP_TO_MAOYAN_ID.get(name)
+            if cid is None:
+                mc, _ratio, _mtype = match_shp_to_maoyan(name, maoyan_cinemas)
+                cid = int(mc["id"]) if mc is not None else None
+
+            if cid is None:
+                info: dict[str, Any] = {
                     "cinema_id": None,
                     "maoyan_name": "",
                     "maoyan_addr": "",
@@ -692,27 +760,28 @@ class ImaxAppService:
                 }
             else:
                 matched_count += 1
-                info = crawler.fetch_cinema_imax_shows(int(mc["id"]), int(movie_id), date)
+                info = client.fetch_cinema_imax_shows(int(cid), int(movie_id), date)
                 info["maoyan_laser_detected"] = any(
                     "激光" in (s.get("hall") or "") for s in info.get("imax_shows") or []
                 )
                 if info["imax_show_count"] > 0:
                     with_shows_count += 1
-                cinemas_data[name] = info
+
+            # 每完成 1 家即刻写入本地缓存，遇到风控中止也不丢失前面已抓到的数据
+            cinemas_data[name] = info
+            now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+            with self._price_lock:
+                self._price_cache[key] = {
+                    "movie_id": int(movie_id),
+                    "movie_name": movie_name,
+                    "date": date,
+                    "fetched_at": now_str,
+                    "cinemas": cinemas_data,
+                }
+                self._save_price_cache()
 
             if on_progress:
-                on_progress(idx, total, name, cinemas_data[name])
-
-        entry = {
-            "movie_id": int(movie_id),
-            "movie_name": movie_name,
-            "date": date,
-            "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "cinemas": cinemas_data,
-        }
-        with self._price_lock:
-            self._price_cache[self._price_key(movie_id, date)] = entry
-            self._save_price_cache()
+                on_progress(idx, total, name, info)
 
         return {
             "movie_id": int(movie_id),
@@ -721,7 +790,7 @@ class ImaxAppService:
             "total": total,
             "matched": matched_count,
             "with_shows": with_shows_count,
-            "fetched_at": entry["fetched_at"],
+            "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
 
     def start_price_crawl_task(self, movie_id: int, movie_name: str, date: str) -> dict[str, Any]:

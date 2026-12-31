@@ -129,7 +129,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--api-key", type=str, default=None, help="高德 Key 或百度 AK（覆盖环境变量与 .env）")
     p.add_argument("--strategy", type=str, default="0", help="公交偏好策略代码（默认 0: 最快捷/推荐）")
     p.add_argument("--depart-time", type=str, default=None, help="公交查询参考出发时间 HH:MM（默认 14:00）")
-    p.add_argument("--shp", type=str, default=str(DEFAULT_SHP_PATH), help="广州 IMAX 影院 Shapefile 路径")
+    p.add_argument("--shp", type=str, default=str(DEFAULT_SHP_PATH) if str(DEFAULT_SHP_PATH) not in ("", ".") else "", help="可选：自定义广州 IMAX 影院 Shapefile 路径（留空则使用内置数据）")
     p.add_argument(
         "--coord-source",
         choices=["auto", "maoyan", "shp_wgs84", "shp_gcj02"],

@@ -602,8 +602,8 @@
 
       <div class="ins-section">
         <div class="ins-sec-title">
-          <span>当日 IMAX 场次与票价</span>
-          <span class="mono">${c.imax_show_count} 场</span>
+          <span>当日 IMAX 场次与票价 <span class="mono" style="margin-left:4px;font-weight:500;">${c.imax_show_count} 场</span></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshSingleCinema" title="仅请求这一家影院排片，减少触发风控概率">仅刷新这一家</button>
         </div>
         ${showsBlock}
       </div>
@@ -618,6 +618,42 @@
         </div>
       </div>
     `;
+
+    const singleBtn = $("btnRefreshSingleCinema");
+    if (singleBtn) {
+      singleBtn.onclick = async () => {
+        const { movie_id, movie_name } = getSelectedMovie();
+        const date = $("dateInput").value;
+        if (!movie_id || !date) {
+          showToast("请先选择影片和观影日期", "err");
+          return;
+        }
+        singleBtn.disabled = true;
+        singleBtn.textContent = "刷新中...";
+        try {
+          const { result } = await apiJson("/api/crawl-cinema", {
+            method: "POST",
+            body: JSON.stringify({
+              shp_name: c.shp_name,
+              movie_id: Number(movie_id),
+              movie_name,
+              date,
+            }),
+          });
+          const pTxt = result.imax_min_price != null ? `最低 ¥${Number(result.imax_min_price).toFixed(1)}` : "当前无排片";
+          showToast(`已刷新 ${c.shp_name}：${result.imax_show_count} 场（${pTxt}）`, "ok");
+          const boot = await apiJson("/api/bootstrap");
+          state.cachedMovies = boot.cached_movies || [];
+          formatMovieOptions();
+          await loadBoard(movie_id, date);
+        } catch (err) {
+          showToast(err.message, "err");
+        } finally {
+          singleBtn.disabled = false;
+          singleBtn.textContent = "仅刷新这一家";
+        }
+      };
+    }
 
     $("btnToggleSpecEdit").onclick = () => $("specEditForm").classList.toggle("hidden");
     $("btnCancelSpecEdit").onclick = () => $("specEditForm").classList.add("hidden");

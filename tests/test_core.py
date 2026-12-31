@@ -27,7 +27,7 @@ from coord_utils import (
     wgs84_to_gcj02,
 )
 from font_decoder import StoneFontDecoder
-from maoyan_crawler import match_shp_to_maoyan
+from maoyan_crawler import RiskControlError, match_shp_to_maoyan
 from transit_router import TransitRouter, _parse_amap_transit, _parse_baidu_transit
 
 
@@ -448,6 +448,83 @@ class TestFlaskApp(unittest.TestCase):
             self.assertIn("银幕尺寸排名", csv_txt)
             # 前面 POST /api/specs 已为亚运城补充尺寸，因此动态有效总数变为 32
             self.assertIn("#10(并列) / 32", csv_txt)
+
+    def test_incremental_save_and_single_cinema_refresh(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            price_file = tdir / "price_cache.json"
+            svc = ImaxAppService(
+                env_path=tdir / ".env",
+                price_cache_path=price_file,
+                transit_cache_path=tdir / "transit_cache.json",
+                origin_cache_path=tdir / "origin_cache.json",
+                override_path=tdir / "user_specs_override.json",
+            )
+
+            # 1. 第 1 家成功、第 2 家触发风控 -> 断言第 1 家已立即落盘保存
+            mock_crawler = MagicMock()
+            mock_crawler.fetch_cinema_imax_shows.side_effect = [
+                {
+                    "cinema_id": 26972,
+                    "maoyan_name": "美亚IMAX激光影城（云门店）",
+                    "maoyan_addr": "白云区",
+                    "maoyan_lng": 113.29,
+                    "maoyan_lat": 23.23,
+                    "available_dates": ["2026-12-31"],
+                    "imax_shows": [{"hall": "IMAX厅(激光)", "show_date": "2026-12-31", "show_time": "14:00", "lang": "英语", "version": "IMAX2D", "sell_price": 120.0, "vip_price": 108.0, "extra_desc": ""}],
+                    "imax_show_count": 1,
+                    "imax_min_price": 120.0,
+                    "imax_max_price": 120.0,
+                    "imax_avg_price": 120.0,
+                    "imax_min_vip_price": 108.0,
+                    "show_times_summary": "14:00(¥120.0)",
+                },
+                RiskControlError("猫眼返回了人机验证页"),
+            ]
+            with self.assertRaises(RiskControlError):
+                svc.crawl_prices_sync(1503101, "沙丘3", "2026-12-31", crawler=mock_crawler)
+
+            self.assertTrue(price_file.exists())
+            saved = svc.list_cached_movies()
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["cinema_count"], 1)
+            self.assertEqual(saved[0]["with_shows_count"], 1)
+            # 内置 32 家精确 ID 后，不应再额外请求 cinemaList
+            mock_crawler.fetch_gz_imax_cinemas.assert_not_called()
+
+            # 2. 单家按需刷新 API
+            mock_single = MagicMock()
+            mock_single.fetch_cinema_imax_shows.return_value = {
+                "cinema_id": 16769,
+                "maoyan_name": "万达影城（万胜围IMAX店）",
+                "maoyan_addr": "海珠区",
+                "maoyan_lng": 113.38,
+                "maoyan_lat": 23.09,
+                "available_dates": ["2026-12-31"],
+                "imax_shows": [],
+                "imax_show_count": 0,
+                "imax_min_price": None,
+                "imax_max_price": None,
+                "imax_avg_price": None,
+                "imax_min_vip_price": None,
+                "show_times_summary": "2026-12-31 无排片",
+            }
+            res = svc.crawl_single_cinema_price(
+                "广州万达影城(万胜围店)", 1503101, "沙丘3", "2026-12-31", crawler=mock_single
+            )
+            self.assertEqual(res["cinema_id"], 16769)
+            self.assertEqual(svc.list_cached_movies()[0]["cinema_count"], 2)
+
+            # 3. Flask 接口在风控时返回 HTTP 429
+            from unittest.mock import patch
+            client = create_app(service=svc).test_client()
+            with patch.object(svc, "crawl_single_cinema_price", side_effect=RiskControlError("触发验证")):
+                r = client.post(
+                    "/api/crawl-cinema",
+                    json={"shp_name": "广州万达影城(万胜围店)", "movie_id": 1503101, "movie_name": "沙丘3", "date": "2026-12-31"},
+                )
+                self.assertEqual(r.status_code, 429)
+                self.assertIn("触发验证", r.get_json()["error"])
 
 
 if __name__ == "__main__":

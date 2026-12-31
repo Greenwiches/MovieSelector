@@ -10,11 +10,13 @@
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Any
 
-# 默认 Shapefile 路径与内置只读兜底 JSON 路径
-DEFAULT_SHP_PATH = Path(r"G:\2.Data\1.Base_Data\POI\广州市IMAX影院经纬度.shp")
+# 默认使用项目内置 32 家广州 IMAX 影院 JSON；如需读取自定义 Shapefile，可传入 --shp 或设置 IMAX_SHP_PATH
+_ENV_SHP = os.environ.get("IMAX_SHP_PATH", "").strip()
+DEFAULT_SHP_PATH = Path(_ENV_SHP) if _ENV_SHP else Path("")
 DEFAULT_FALLBACK_JSON_PATH = (
     Path(__file__).resolve().parent / "data" / "gz_imax_cinemas_fallback.json"
 )
@@ -177,11 +179,11 @@ def load_imax_cinemas_from_shp(
     """
     import json
 
-    path = Path(shp_path)
+    path = Path(shp_path) if shp_path else None
     fb_path = Path(fallback_json_path)
     raw_rows: list[dict[str, Any]] = []
 
-    if path.exists():
+    if path is not None and str(path) not in ("", ".") and path.is_file():
         try:
             import geopandas as gpd
 

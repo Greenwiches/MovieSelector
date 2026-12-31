@@ -10,6 +10,13 @@ if not defined PY_CMD (
   pause
   exit /b 1
 )
+%PY_CMD% -c "import flask, requests, pandas, openpyxl, fontTools, PIL, numpy, scipy" >nul 2>nul
+if errorlevel 1 (
+  echo [ERROR] Missing Python dependencies. Please run:
+  echo   pip install -r requirements.txt
+  pause
+  exit /b 1
+)
 %PY_CMD% app.py %*
 set "ERR=%ERRORLEVEL%"
 if not "%ERR%"=="0" (
